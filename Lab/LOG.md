@@ -243,3 +243,47 @@ finishing passes. Branching is the simplest part.
 - Ratings live in one browser's local storage and are keyed by seed, so they go stale when a generator changes.
 - Everything is three.js in the browser. Geometry code ports directly to Unity or Godot; the leaf shader
   and the pattern painting need rewriting in the engine's shader language.
+
+## 07 · Same seed, different adult — in `exp-species.js` (arguments `life`, `vary`)
+
+**Question.** Can one seed grow into a different-looking adult each run, so plants look natural and not
+stamped out, while staying the same species?
+
+**Built.** A second input, `life`, next to the seed. No controls or game mechanics; the variation is random.
+- Three random streams: species choices from the seed alone; the individual's structure from seed + life;
+  gene nudges and shape variants from seed + life.
+- The individual's genes are the species' genes nudged within limits (count, spread, arch, height, leaf
+  and petal proportions, flower amount, glow, hue, petal count +-1, vein count +-1). Stem, leaf and flower
+  counts follow from these, so they differ per life but stay inside the species' range.
+- Fixed per species: body plan, habit, leaf type, pattern, flower form, flower arrangement, both palettes,
+  rare trait.
+- Every leaf: its own size, width, colour, direction and roll; about 1 in 30 is missing. Leaves and petals
+  each come in three slightly different shapes instead of one.
+- Every flower: its own size, openness, tilt, tint, and sometimes one petal more or fewer. Every petal:
+  its own angle, lift, length, width and roll.
+- Stems wander more.
+- All of it obeys the growth rule: an individual does not change shape as it ages.
+
+**Bench additions.** "Life (individual)" field, "New life, same seed", an "Individual variation" slider
+(0 = every life identical, 1 = default, up to 2), and a "Toggle lives (one seed)" sheet showing 25 lives of
+the open seed. A fresh life is picked on each visit unless the address has `&life=N`.
+
+**Measured.** 108 individuals (6 plans, 6 seeds, 3 lives) stepped through growth in 1% steps: no errors,
+no invalid geometry, largest stalk-tip move per step 0.085 units (no reshuffling).
+
+**Agent's notes, to confirm or overrule:**
+- Lives sheets for a bulb and a shrub read as one species with clearly different individuals: one or two
+  stalks, different flower counts, different branching.
+- Mature plants no longer match the ones rated in experiment 03 exactly, since every plant is now an
+  individual. Variation 0 gives a uniform plant, close to but not identical with the old look.
+- Some lives may lose their flower stalk entirely when the flower amount is nudged below the threshold.
+- Checked on the desktop tier only.
+
+**Verdict.** Pending Radim's review of the lives sheets.
+
+**Fix (reported by Radim, seed 809247 life 87376): triangular fins under heart-leaved plants.** The
+heart-shaped leaf base pulled the leaf margins back past the attachment point by a fixed amount, including
+at the very base where the leaf has no width, which dragged out a thin tail behind every heart leaf. On
+upright leaves (ball rosettes, broad-leaved bulbs) the tails pointed down and showed as fins under the
+canopy. The pull-back is now scaled by the local leaf width. Check: the tail went from 0.275 of leaf
+length to 0. Affects the heart leaf type only, on every plan.

@@ -67,7 +67,9 @@ export function bladeGeometry(o = {}) {
         y += p.ruffle * p.L * Math.sin(2 * Math.PI * p.ruffleFreq * ub + (v > 0 ? 0 : 1.9)) * Math.pow(av, 1.5) * bias * env;
       }
       const xr = x * ct - y * st, yr = x * st + y * ct;
-      const cz = p.cordate > 0 ? p.cordate * p.W * Math.pow(av, 1.3) * Math.pow(1 - ub, 4) : 0;
+      // heart-shaped base: pull the margins back past the stalk. Scaled by the local width, so the
+      // zero-width point where the leaf attaches (and any bare stalk) is not dragged out into a tail.
+      const cz = p.cordate > 0 ? p.cordate * w * Math.pow(av, 1.3) * Math.pow(1 - ub, 4) : 0;
       pos.push(xr, sy + yr * ny, sz + yr * nz - cz);
       uv.push(ub, v);
     }

@@ -4,7 +4,7 @@
 // The question: on a sheet of 25 plants of ONE plan, how many read as different species?
 import * as THREE from 'three';
 import { mulberry32, bladeGeometry, tubeGeometry, organMaterial, organMatrix, Inst } from './organs.js';
-import { PALETTES, path, sideOf, tangentAt, azDir, taper, hueShift, lerp, V } from './exp-plans.js';
+import { PALETTES, path as basePath, sideOf, tangentAt, azDir, taper, hueShift, lerp, V } from './exp-plans.js';
 
 export const id = 'species';
 export const title = 'Species variety';
@@ -51,8 +51,39 @@ const UP = new THREE.Vector3(0, 1, 0);
 const sstep = THREE.MathUtils.smoothstep;
 
 // age: 0 = just planted, 1 = mature and in bloom. A young plant is an earlier state of the same mature plant.
-export function build(g, seed, age = 1) {
-  const rnd = mulberry32(seed * 7919 + 13);
+// life: which individual of this species. Same seed + different life = same species, different plant.
+// vary: how strongly individuals differ (0 = every life identical, 1 = default).
+export function build(g, seed, age = 1, life = 0, vary = 1) {
+  // Three random streams. Species-level choices come from the seed alone. Everything about the
+  // individual (angles, counts, sizes, which leaf is a bit crooked) comes from seed + life.
+  // As before, every draw happens at every age, so an individual never changes shape as it grows.
+  const VAR = Math.max(0, vary), clamp = THREE.MathUtils.clamp;
+  const sr = mulberry32(seed * 7919 + 13);
+  const rnd = mulberry32((seed * 7919 + 13 + life * 104729) >>> 0);
+  const lr = mulberry32((seed * 40503 + life * 2654435 + 17) >>> 0);
+  const path = (o, d, len, r, opts = {}) => basePath(o, d, len, r, { ...opts, wob: (opts.wob ?? 0.35) * (1 + 0.5 * VAR) });
+  // The individual's genes: the species' genes nudged within limits. Counts of stems, leaves and
+  // flowers follow from these, so they differ between lives but stay inside the species' range.
+  g = { ...g };
+  if (VAR > 0) {
+    const J = { size: [0.07, 0.8, 1.2], count: [0.22, 0, 1], spread: [0.2, 0, 1], arch: [0.2, 0, 1], height: [0.2, 0, 1], trunk: [0.25, 0, 1],
+      leafW: [0.2, 0, 1], leafFold: [0.25, 0, 1], leafRuffle: [0.25, 0, 1], leafDroop: [0.2, 0, 1], patternAmt: [0.25, 0, 1], flowers: [0.25, 0, 1],
+      petalLen: [0.035, 0.28, 0.5], petalWidth: [0.035, 0.24, 0.5], petalRuffle: [0.015, 0.01, 0.1], petalOpen: [0.12, 0.4, 0.98], glow: [0.25, 0.4, 1.8], hue: [0.02, -0.1, 0.1] };
+    for (const [k, [amp, lo, hi]] of Object.entries(J)) g[k] = clamp(g[k] + (lr() * 2 - 1) * amp * VAR, lo, hi);
+    if (g.spotAmt > 0) g.spotAmt = clamp(g.spotAmt + (lr() * 2 - 1) * 0.15 * VAR, 0.05, 0.8); else lr();
+    g.petals = clamp(Math.round(g.petals + (lr() * 2 - 1) * 1.2 * VAR), 4, 9);
+    g.veinCount = clamp(Math.round(g.veinCount + (lr() * 2 - 1) * 1.5 * VAR), 5, 14);
+  }
+  // a handful of slightly different shapes for leaves and petals, picked per organ, so they are not clones
+  const variants = (shape, mat, n, amp) => {
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const j = (k) => (lr() * 2 - 1) * k * VAR * amp;
+      list.push(new Inst(bladeGeometry({ ...shape, W: shape.W * (1 + j(0.09)), a: shape.a * (1 + j(0.07)), droop: (shape.droop ?? 0.6) + j(0.28), lift: (shape.lift ?? 0.2) + j(0.1),
+        fold: Math.max(0, (shape.fold ?? 0.3) + j(0.12)), ruffle: Math.max(0, (shape.ruffle || 0) * (1 + j(0.45)) + Math.abs(j(0.006))), twist: (shape.twist || 0) + j(0.3) }), mat));
+    }
+    return { add: (m, s, t) => list[Math.min(n - 1, Math.floor(s * n))].add(m, s, t), build: () => list.map((x) => x.build()).filter(Boolean) };
+  };
   const group = new THREE.Group();
   const plan = Math.round(g.plan), habit = Math.min(Math.round(g.habit), HABITS[plan].length - 1), S = g.size;
   const lp = hueShift(PALETTES[Math.round(g.leafPal)], g.hue), fp = hueShift(PALETTES[Math.round(g.flowerPal)], -g.hue);
@@ -110,7 +141,7 @@ export function build(g, seed, age = 1) {
   }
 
   // ---- surface pattern -> material ----
-  const amt = g.patternAmt, accent = rnd() < 0.5 ? lp.leafVar : fp.petalTip;
+  const amt = g.patternAmt, accent = sr() < 0.5 ? lp.leafVar : fp.petalTip; // species-level, so it must not change with life
   const pat = [
     {},
     { vari: 0.3 + 0.45 * amt, varCol: accent },
@@ -142,7 +173,7 @@ export function build(g, seed, age = 1) {
   const berryMat = new THREE.MeshStandardMaterial({ color: fp.petalBase, emissive: fp.glow, emissiveIntensity: 1.6, roughness: 0.35 });
 
   // ---- organs ----
-  const leaves = plan === 3 ? null : new Inst(bladeGeometry(shape), leafMat);
+  const leaves = plan === 3 ? null : variants(shape, leafMat, 3, plan === 2 ? 0.6 : 1);
   const P = Math.round(g.petals), pw = g.petalWidth, pr = g.petalRuffle;
   const F = [
     { shape: { W: pw, a: 1.45, b: 0.75, fold: 0.35, ruffle: pr, ruffleFreq: 4.5, ruffleTip: 0.9, lift: 0.35, droop: 0.95, nu: 30, nv: 12 }, whorls: 2, n: P, e0: 0.22, step: 0.34, shrink: 0.8, stamens: 1 },
@@ -157,7 +188,7 @@ export function build(g, seed, age = 1) {
   // Opening petals unfurl: their curvature moves from the bud shape to the open shape as bloom advances,
   // so a flower never swaps from one petal shape to another in a single frame.
   const kUnfurl = born(0.87, 0.11);
-  const petals = new Inst(bladeGeometry({ ...F.shape, lift: lerp(0.1, F.shape.lift, kUnfurl), droop: lerp(-0.55, F.shape.droop, kUnfurl), ruffle: (F.shape.ruffle || 0) * kUnfurl }), petalMat);
+  const petals = variants({ ...F.shape, lift: lerp(0.1, F.shape.lift, kUnfurl), droop: lerp(-0.55, F.shape.droop, kUnfurl), ruffle: (F.shape.ruffle || 0) * kUnfurl }, petalMat, 3, 0.8 * kUnfurl);
   const budPetals = new Inst(bladeGeometry({ ...F.shape, ruffle: 0, lift: 0.1, droop: -0.55, nu: 14, nv: 6 }), petalMat);
   const sepals = new Inst(bladeGeometry({ W: 0.2, a: 0.7, b: 1.1, fold: 0.5, lift: 0.1, droop: 0.4, nu: 12, nv: 6 }), leafMat);
   const filaments = new Inst(tubeGeometry(Array.from({ length: 8 }, (_, i) => V(0, i / 7, 0.3 * (i / 7) ** 2)), Array.from({ length: 8 }, (_, i) => 0.014 - 0.006 * i / 7), { radial: 5 }),
@@ -170,9 +201,15 @@ export function build(g, seed, age = 1) {
   const spines = new Inst(cone, new THREE.MeshStandardMaterial({ color: new THREE.Color(lp.bodyVar).lerp(white, 0.5), roughness: 0.6 }));
 
   function blade(Pt, dir, sz, age, up) {
-    tint.copy(white).lerp(young, 0.75 * Math.pow(age, 3)).multiplyScalar(0.88 + rnd() * 0.24);
+    // every leaf is its own: size, width, colour, direction and roll all vary a little, and now and then one is missing
+    const lv = plan === 2 ? 0.5 * VAR : VAR;
+    tint.copy(white).lerp(young, Math.min(1, 0.75 * Math.pow(age, 3) + 0.25 * lv * rnd() * rnd())).multiplyScalar(0.88 + rnd() * 0.24);
+    const sj = 1 + (rnd() - 0.5) * (0.16 + 0.3 * lv), wj = 0.92 + rnd() * 0.16 + (rnd() - 0.5) * 0.2 * lv;
+    const d2 = dir.clone().add(V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.22 * lv)).normalize();
+    const up2 = up.clone().applyAxisAngle(d2, (rnd() - 0.5) * 0.7 * lv);
+    if (rnd() < 0.035 * lv) sz = 0;
     sz = Math.max(sz, 1e-4);
-    leaves.add(organMatrix(Pt, dir, up, [sz * (0.92 + rnd() * 0.16), sz, sz], M), rnd(), tint);
+    leaves.add(organMatrix(Pt, d2, up2, [sz * wj * sj, sz * sj, sz * sj], M), rnd(), tint);
   }
   // a fan of blades sharing one base: palmate leaves and palm fronds
   function fan(Pt, dir, up, n, span, sz, age = 0) {
@@ -214,19 +251,28 @@ export function build(g, seed, age = 1) {
     const h = (Math.abs(Math.sin(++flowerNo * 12.9898) * 43758.5) % 1) * 0.06;
     const kb = born(0.76 + h, 0.1), ko = born(0.84 + h, 0.1);
     const finalBud = open < 0.2; // a flower that stays a bud at maturity
+    // every flower is its own: size, openness, tilt, petal count and tint differ a little
+    const f1 = rnd(), f2 = rnd(), f3 = rnd(), f4 = rnd(), f5 = rnd(), f6 = rnd(), f7 = rnd();
+    s *= 1 + (f1 - 0.5) * 0.4 * VAR;
+    if (!finalBud) open = clamp(open + (f2 - 0.5) * 0.3 * VAR, 0.25, 1);
+    axis = axis.clone().normalize().add(V(f5 - 0.5, 0, f6 - 0.5).multiplyScalar(0.35 * VAR));
+    const nP = Math.max(3, F.n + (f3 < 0.3 * VAR ? (f4 < 0.5 ? -1 : 1) : 0));
+    const fr = 1 + (f7 - 0.5) * 0.22 * VAR, fb = 1 + (f1 - 0.5) * 0.22 * VAR;
     s *= Math.max(1e-4, kb * lerp(0.5, 1, ko)); open = lerp(Math.min(open, 0.03), open, ko);
     qf.setFromUnitVectors(Y, axis.clone().normalize()).multiply(qs.setFromAxisAngle(Y, rnd() * 6.283));
     Mf.compose(Pt, qf, V(s, s, s));
     const bud = finalBud, target = bud ? budPetals : petals; // only permanent buds use the bud shape
     const e0 = lerp(F.bell ? 1.42 : 1.38, F.e0, open);
-    for (let wh = 0; wh < F.whorls; wh++) for (let i = 0; i < F.n; i++) {
-      const a = (i + wh * 0.5) / F.n * 6.283 + (rnd() - 0.5) * 0.08;
-      const elev = Math.min(1.5, e0 + wh * (F.step || 0) + (rnd() - 0.5) * 0.08), len = g.petalLen * (F.len || 1) * Math.pow(F.shrink || 1, wh) * (0.95 + rnd() * 0.1);
-      Ml.makeRotationY(a).multiply(M.makeTranslation(0, wh * 0.012, F.disc ? 0.05 : 0.03)).multiply(M.makeRotationX(-elev)).multiply(M.makeScale(len, len, len));
+    for (let wh = 0; wh < F.whorls; wh++) for (let i = 0; i < nP; i++) {
+      const a = (i + wh * 0.5) / nP * 6.283 + (rnd() - 0.5) * (0.08 + 0.22 * VAR);
+      const elev = Math.min(1.5, e0 + wh * (F.step || 0) + (rnd() - 0.5) * (0.08 + 0.16 * VAR)), len = g.petalLen * (F.len || 1) * Math.pow(F.shrink || 1, wh) * (1 + (rnd() - 0.5) * (0.1 + 0.22 * VAR));
+      const roll = (rnd() - 0.5) * 0.5 * VAR, pwj = 1 + (rnd() - 0.5) * 0.24 * VAR; // each petal rolls and widens a little differently
+      Ml.makeRotationY(a).multiply(M.makeTranslation(0, wh * 0.012, F.disc ? 0.05 : 0.03)).multiply(M.makeRotationX(-elev)).multiply(M.makeRotationZ(roll)).multiply(M.makeScale(len * pwj, len, len));
       // draw the same random numbers whether the flower is currently a bud or open, or every flower
       // after this one changes shape the moment it opens
       const tv = finalBud ? 1 : 0.95 + rnd() * 0.1;
       tint.setScalar(bud ? 0.8 : lerp(0.8, (wh ? 1.06 : 0.97) * tv, ko));
+      tint.r *= fr; tint.b *= fb;
       target.add(M.multiplyMatrices(Mf, Ml), rnd(), tint);
     }
     for (let i = 0; i < 5; i++) {
@@ -507,6 +553,6 @@ export function build(g, seed, age = 1) {
   ];
   plans[plan]();
 
-  for (const inst of [leaves, petals, budPetals, sepals, filaments, beads, berries, pearls, stalks, spines]) { const m = inst && inst.build(); if (m) group.add(m); }
+  for (const inst of [leaves, petals, budPetals, sepals, filaments, beads, berries, pearls, stalks, spines]) for (const m of [].concat((inst && inst.build()) || [])) group.add(m);
   return group;
 }

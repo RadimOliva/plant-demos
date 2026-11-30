@@ -44,6 +44,8 @@ export function startBench(experiments) {
     tier: q.get('tier') === 'mobile' || q.get('tier') === 'desktop' ? q.get('tier') : (/Android|iPhone|iPad/.test(navigator.userAgent) ? 'mobile' : 'desktop'),
     post: true, shadows: true, maxDpr: 2, // quality switches, used by the phone benchmark
     age: q.get('age') !== null ? +q.get('age') : 1, playing: false, stages: !!q.get('stages'),
+    // life: which individual of the seed's species. A fresh one each visit unless the address names one.
+    life: q.get('life') !== null ? +q.get('life') : 1 + Math.floor(Math.random() * 99999), vary: q.get('vary') !== null ? +q.get('vary') : 1, lives: !!q.get('lives'),
   };
   let exp = experiments[state.exp];
   // gene locks: ?g.plan=3 pins that gene for every seed, in the single view and on the sheet
@@ -162,10 +164,10 @@ export function startBench(experiments) {
     plant.traverse((o) => { o.geometry?.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); o.dispose?.(); });
     plant = null;
   }
-  function setPlant(seed, genome, age = state.age) {
+  function setPlant(seed, genome, age = state.age, life = state.life) {
     disposePlant();
     const g = genome || Object.assign(exp.genome(seed), locks);
-    plant = exp.build(g, seed, age);
+    plant = exp.build(g, seed, age, life, state.vary);
     plant.position.y = POT.soilY;
     scene.add(plant);
     applyEnv();
@@ -176,7 +178,7 @@ export function startBench(experiments) {
     Object.assign(gstate, setPlant(seed));
     gui.controllersRecursive().forEach((c) => c.updateDisplay());
     updateRateBar();
-    const u = new URL(location.href); u.searchParams.set('seed', seed); u.searchParams.set('scene', state.scene); history.replaceState(null, '', u);
+    const u = new URL(location.href); u.searchParams.set('seed', seed); u.searchParams.set('life', state.life); u.searchParams.set('scene', state.scene); history.replaceState(null, '', u);
   }
   let dirty = false;
   const rebuildFromGenome = () => { dirty = true; };
@@ -233,7 +235,7 @@ export function startBench(experiments) {
     renderFrame();
     frames++; frameCount++;
     const now = performance.now();
-    if (now - last > 1000) { fpsEl.textContent = `${exp.describe ? exp.describe(gstate) : exp.title} · seed ${state.seed} · ${Math.round(frames * 1000 / (now - last))} fps · ${renderer.info.render.triangles.toLocaleString()} tris`; frames = 0; last = now; }
+    if (now - last > 1000) { fpsEl.textContent = `${exp.describe ? exp.describe(gstate) : exp.title} · seed ${state.seed} · life ${state.life} · ${Math.round(frames * 1000 / (now - last))} fps · ${renderer.info.render.triangles.toLocaleString()} tris`; frames = 0; last = now; }
   }
 
   // ---------- GUI ----------
@@ -248,6 +250,9 @@ export function startBench(experiments) {
   if (Object.keys(experiments).length > 1) gui.add(state, 'exp', Object.keys(experiments)).name('Experiment').onChange((v) => { const u = new URL(location.href); u.searchParams.set('exp', v); location.href = u; });
   gui.add(state, 'seed').name('Seed').step(1).onFinishChange((v) => loadSeed(Math.round(v)));
   gui.add(act, 'random').name('Random seed');
+  const lifeCtl = gui.add(state, 'life').name('Life (individual)').step(1).onFinishChange((v) => { state.life = Math.round(v); loadSeed(state.seed); });
+  gui.add({ again: () => { state.life = 1 + Math.floor(Math.random() * 99999); lifeCtl.updateDisplay(); loadSeed(state.seed); } }, 'again').name('New life, same seed');
+  gui.add(state, 'vary', 0, 2, 0.05).name('Individual variation').onChange(() => { dirty = true; });
   gui.add(act, 'sheet').name('Contact sheet (25 seeds)');
   const ageCtl = gui.add(state, 'age', 0, 1, 0.005).name('Grow').onChange(() => { state.playing = false; dirty = true; });
   gui.add({ play: () => { if (state.playing) { state.playing = false; return; } if (state.age >= 0.999) state.age = 0; state.playing = true; } }, 'play').name('Play / pause growth');
@@ -332,7 +337,7 @@ export function startBench(experiments) {
 
   // ---------- contact sheet ----------
   const TW = 360, TH = 450, N = 25, STAGES = [0.12, 0.3, 0.5, 0.75, 1];
-  let sheetStart = 1;
+  let sheetStart = 1, sheetSeed = state.seed;
   // ratings are kept separately per gene lock, since a locked seed is a different plant
   const KEY = 'plantlab:' + exp.id + Object.entries(locks).map(([k, v]) => `:${k}=${v}`).join('');
   const ratings = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -357,14 +362,16 @@ export function startBench(experiments) {
     renderer.setPixelRatio(1); renderer.setSize(TW, TH, false); composer.setPixelRatio(1); composer.setSize(TW, TH);
     for (let k = 0; k < N; k++) {
       // stages mode: 5 plants, each shown at 5 ages; otherwise 25 mature plants
-      const seed = state.stages ? sheetStart + Math.floor(k / 5) : sheetStart + k, age = state.stages ? STAGES[k % 5] : 1;
-      setPlant(seed, null, age); renderFrame();
+      // lives mode: one seed grown 25 times as different individuals
+      const seed = state.lives ? sheetSeed : state.stages ? sheetStart + Math.floor(k / 5) : sheetStart + k, age = state.stages && !state.lives ? STAGES[k % 5] : 1;
+      const life = state.lives ? sheetStart + k : state.life;
+      setPlant(seed, null, age, life); renderFrame();
       const cell = document.createElement('div'); cell.className = 'cell ' + (ratings[seed] || '');
       const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
       cv.getContext('2d').drawImage(renderer.domElement, 0, 0, TW, TH);
-      cv.title = 'Open seed ' + seed; cv.onclick = () => { el.style.display = 'none'; state.age = age; ageCtl.updateDisplay(); loadSeed(seed); };
+      cv.title = 'Open seed ' + seed; cv.onclick = () => { el.style.display = 'none'; state.age = age; state.life = life; ageCtl.updateDisplay(); lifeCtl.updateDisplay(); loadSeed(seed); };
       const bar = document.createElement('div'); bar.className = 'bar';
-      const lab = document.createElement('span'); lab.textContent = state.stages ? `${seed} · ${Math.round(age * 100)}%` : seed;
+      const lab = document.createElement('span'); lab.textContent = state.lives ? `seed ${seed} · life ${life}` : state.stages ? `${seed} · ${Math.round(age * 100)}%` : seed;
       const k1 = document.createElement('button'); k1.textContent = 'Keep'; k1.className = 'k'; k1.onclick = () => rate(seed, 'keep', cell);
       const k2 = document.createElement('button'); k2.textContent = 'Kill'; k2.className = 'x'; k2.onclick = () => rate(seed, 'kill', cell);
       bar.append(lab, k1, k2); cell.append(cv, bar); grid.append(cell);
@@ -407,7 +414,8 @@ export function startBench(experiments) {
 
   document.getElementById('sheet-next').onclick = () => makeSheet(sheetStart + (state.stages ? 5 : N));
   document.getElementById('sheet-prev').onclick = () => makeSheet(sheetStart - (state.stages ? 5 : N));
-  document.getElementById('sheet-stages').onclick = () => { state.stages = !state.stages; makeSheet(sheetStart); };
+  document.getElementById('sheet-stages').onclick = () => { state.stages = !state.stages; state.lives = false; makeSheet(1); };
+  document.getElementById('sheet-lives').onclick = () => { state.lives = !state.lives; state.stages = false; sheetSeed = state.seed; makeSheet(1); };
   document.getElementById('sheet-sil').onclick = () => { state.silhouette = !state.silhouette; gui.controllersRecursive().forEach((c) => c.updateDisplay()); makeSheet(sheetStart); };
   document.getElementById('sheet-copy').onclick = () => navigator.clipboard.writeText(JSON.stringify({ exp: exp.id, ratings }, null, 1));
   document.getElementById('sheet-close').onclick = () => { el.style.display = 'none'; };
