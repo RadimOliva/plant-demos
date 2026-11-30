@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magical Flower Generator</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f4e9f1; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  #panel {
+    position: fixed; top: 12px; left: 12px; width: 250px; padding: 12px 14px;
+    background: rgba(255,255,255,0.84); backdrop-filter: blur(6px);
+    border-radius: 14px; box-shadow: 0 4px 22px rgba(90,50,100,0.14);
+    color: #4a3a55; font-size: 13px; user-select: none;
+  }
+  #panel h1 { font-size: 15px; margin: 0 0 8px; font-weight: 650; letter-spacing: .2px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+  .row label { min-width: 34px; }
+  input[type=number] { width: 90px; padding: 4px 6px; border: 1px solid #d8c9de; border-radius: 7px; font-size: 13px; background: #fff; color: #4a3a55; }
+  button {
+    border: 0; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer;
+    background: #ebdff0; color: #4a3a55; font-weight: 550;
+  }
+  button:hover { background: #e0cfe8; }
+  button.on { background: #8e6fb0; color: #fff; }
+  textarea {
+    width: 100%; box-sizing: border-box; height: 58px; resize: vertical; font-size: 11px;
+    font-family: ui-monospace, Consolas, monospace; border: 1px solid #d8c9de; border-radius: 7px; padding: 5px; color: #4a3a55;
+  }
+  .badge { display: inline-block; padding: 3px 11px; border-radius: 99px; font-weight: 650; font-size: 12.5px; }
+  .Common   { background: #e9e4ec; color: #5d5263; }
+  .Uncommon { background: #cdeed6; color: #23683a; }
+  .Rare     { background: #cfe0fb; color: #1d4c9a; }
+  .Mythic   { background: linear-gradient(90deg, #f3c2ff, #ffe3a3); color: #7a2a8a; box-shadow: 0 0 10px rgba(240,160,255,.7); }
+  #traits { font-size: 11.5px; color: #7a6a85; }
+  #hint { font-size: 11.5px; color: #7a6a85; margin-top: 4px; }
+  #labels { position: fixed; inset: 0; pointer-events: none; }
+  .glabel { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-size: 12px; }
+  .glabel .seedtxt { color: #5d5263; background: rgba(255,255,255,.8); padding: 2px 7px; border-radius: 99px; margin-right: 4px; }
+  #msg { color: #8e6fb0; font-size: 11.5px; min-height: 14px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="panel">
+  <h1>✿ Magical Flower Generator</h1>
+  <div class="row"><label for="seed">Seed</label><input id="seed" type="number" step="1" min="0"><button id="rnd">🎲 Random seed</button></div>
+  <div class="row"><span id="badge" class="badge Common">Common</span><span id="traits"></span></div>
+  <div class="row">
+    <button id="grid">▦ Grid</button>
+    <button id="play">▶ Play</button>
+    <button id="skel">Skeleton</button>
+  </div>
+  <div class="row"><button id="copy">Copy settings</button><button id="apply">Apply pasted</button></div>
+  <textarea id="paste" placeholder="Paste settings JSON here, then press Apply pasted"></textarea>
+  <div id="msg"></div>
+  <div id="hint">Drag to orbit · wheel to zoom</div>
+</div>
+<div id="labels"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const DEG = Math.PI / 180;
+const V3 = THREE.Vector3;
+
+// ---------------------------------------------------------------- RNG
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const clamp01 = x => Math.min(1, Math.max(0, x));
+function sstep(a, b, x) { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); }
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ---------------------------------------------------------------- parameters
+const P = {
+  seed: 1,
+  // placement
+  mode: 'Phyllotaxis', petalCount: 21, divergence: 137.508, spacing: 0.035,
+  petalsPerLayer: 6, whorlOffset: 30, whorlRadius: 0.06,
+  // layers
+  layers: 2, layerShrink: 0.8, layerLift: 14, openAngle: 12,
+  // superformula
+  m: 0, n1: 2, n2: 2, n3: 2, a: 1, b: 1, taper: 1, petalLength: 0.7, petalWidth: 0.8,
+  // bend
+  cup: 0.8, curl: -0.8, curlStart: 0.6, sideCup: 0.4, wave: 0.02, waveFreq: 6,
+  // centre
+  centreCount: 120, centreSpacing: 0.018, centreDotSize: 0.022, centreDome: 0.08,
+  // colours
+  baseColor: '#ffe3ec', tipColor: '#f08aa8', gradientBias: 1,
+  pattern: 'None', patternColor: '#ffffff', patternWidth: 0.2,
+  toneColor: '#9a8cf0', centreColor: '#f6c453', centreColor2: '#d9822b',
+  // rare traits
+  doublePetals: false, twoTone: false, glowing: false,
+  glowStrength: 1.35, bloomStrength: 0.7, bloomRadius: 0.4, bloomThreshold: 1.0,
+  // stem & pot
+  stemHeight: 1.4, stemThickness: 0.035, stemBend: 0.15, headTilt: 20,
+  leafCount: 2, leafSize: 0.55, sepalCount: 5, sepalLength: 0.3,
+  potSize: 1, stemColor: '#86b882', potColor: '#d9876a', bgColor: '#f4e9f1',
+  // view
+  grow: 1, skeleton: false,
+};
+
+const SHAPES = [
+  { m: 0,  n1: 2,   n2: 2,   n3: 2,   a: 1, b: 1,   taper: 0.9 }, // round
+  { m: 2,  n1: 0.9, n2: 1,   n3: 1,   a: 1, b: 1,   taper: 0.8 }, // pointed
+  { m: 8,  n1: 3,   n2: 5,   n3: 5,   a: 1, b: 1,   taper: 1.0 }, // heart tip
+  { m: 16, n1: 5,   n2: 3.5, n3: 3.5, a: 1, b: 1,   taper: 1.1 }, // frilled
+  { m: 4,  n1: 1.5, n2: 1,   n3: 2.5, a: 1, b: 1.2, taper: 1.4 }, // spoon
+];
+
+function hsl(h, s, l) {
+  return '#' + new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l, THREE.SRGBColorSpace).getHexString();
+}
+
+// Everything the seed decides. Same seed -> same values, always in the same order.
+function genParams(seed) {
+  const rnd = mulberry32((seed >>> 0) ^ 0x9E3779B9);
+  const R = (a, b) => a + (b - a) * rnd();
+  const I = (a, b) => Math.floor(a + (b - a + 1) * rnd());
+  const pick = arr => arr[Math.floor(rnd() * arr.length)];
+  const o = {};
+  // rare traits rolled first
+  o.doublePetals = rnd() < 0.05;
+  o.twoTone = rnd() < 0.05;
+  o.glowing = rnd() < 0.02;
+
+  o.mode = rnd() < 0.6 ? 'Phyllotaxis' : 'Whorl';
+  o.petalCount = I(8, 34);
+  o.divergence = 137.508;
+  o.spacing = R(0.02, 0.05);
+  o.petalsPerLayer = I(4, 8);
+  o.whorlOffset = (180 / o.petalsPerLayer) * R(0.7, 1.0);
+  o.whorlRadius = R(0.02, 0.08);
+  o.layers = o.mode === 'Whorl' ? I(1, 4) : I(2, 4);
+  o.layerShrink = R(0.7, 0.9);
+  o.layerLift = R(8, 22);
+  o.openAngle = R(-5, 28);
+
+  const s = pick(SHAPES), j = () => R(0.9, 1.1);
+  o.m = s.m; o.n1 = s.n1 * j(); o.n2 = s.n2 * j(); o.n3 = s.n3 * j(); o.a = s.a; o.b = s.b * j(); o.taper = s.taper * j();
+  o.petalLength = R(0.5, 0.85);
+  o.petalWidth = R(0.55, 1.1);
+
+  o.cup = R(0.2, 1.3); o.curl = R(-1.6, 0.8); o.curlStart = R(0.5, 0.8);
+  o.sideCup = R(0.1, 0.7); o.wave = R(0, 0.05); o.waveFreq = I(3, 9);
+
+  o.centreCount = I(60, 220); o.centreSpacing = R(0.012, 0.022);
+  o.centreDotSize = R(0.015, 0.028); o.centreDome = R(0.03, 0.12);
+
+  const h = (0.45 + rnd() * 0.78) % 1; // skip leaf greens: cyan → blue → purple → pink → red → orange → yellow
+  o.baseColor = hsl(h + R(-0.05, 0.05), R(0.4, 0.7), R(0.82, 0.92));
+  o.tipColor = hsl(h, R(0.5, 0.8), R(0.55, 0.7));
+  o.gradientBias = R(0.6, 1.8);
+  o.pattern = pick(['None', 'None', 'Stripe', 'Edge']);
+  o.patternColor = hsl(h + R(0.3, 0.7), R(0.5, 0.8), R(0.62, 0.86));
+  o.patternWidth = R(0.1, 0.3);
+  o.toneColor = hsl(h + R(0.25, 0.5), 0.65, 0.62);
+  const ch = rnd() < 0.75 ? R(0.09, 0.15) : rnd();
+  o.centreColor = hsl(ch, 0.75, 0.66);
+  o.centreColor2 = hsl(ch - 0.03, 0.7, 0.42);
+
+  o.stemHeight = R(1.1, 1.8); o.stemBend = R(-0.25, 0.25); o.headTilt = R(10, 30);
+  o.leafCount = I(0, 3); o.leafSize = R(0.4, 0.7);
+  o.sepalCount = I(4, 7); o.sepalLength = R(0.2, 0.35);
+  return o;
+}
+
+function rarityOf(Q) {
+  const score = (Q.doublePetals ? 1 : 0) + (Q.twoTone ? 1 : 0) + (Q.glowing ? 2 : 0);
+  return ['Common', 'Uncommon', 'Rare', 'Mythic'][Math.min(3, score)];
+}
+function traitText(Q) {
+  const t = [];
+  if (Q.doublePetals) t.push('Double');
+  if (Q.twoTone) t.push('Two-tone');
+  if (Q.glowing) t.push('Glowing');
+  return t.join(' · ');
+}
+
+// ---------------------------------------------------------------- renderer / scene
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NoToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(P.bgColor);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.05, 100);
+camera.position.set(3.0, 3.2, 4.9);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.45, 0);
+controls.enableDamping = true;
+controls.minDistance = 0.6;
+controls.maxDistance = 30;
+
+scene.add(new THREE.HemisphereLight(0xfff4ee, 0xc8b6d6, 1.15));
+const key = new THREE.DirectionalLight(0xfff1e6, 1.45);
+key.position.set(3, 6, 4);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -6; key.shadow.camera.right = 6;
+key.shadow.camera.top = 6; key.shadow.camera.bottom = -6;
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 25;
+key.shadow.bias = -0.0005; key.shadow.normalBias = 0.02;
+scene.add(key);
+const fill = new THREE.DirectionalLight(0xe6ecff, 0.45);
+fill.position.set(-4, 3, -2);
+scene.add(fill);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.13 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), P.bloomStrength, P.bloomRadius, P.bloomThreshold);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// ---------------------------------------------------------------- shared materials (matte clay)
+const petalMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide });
+const glowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide, color: 0x5a5a5a, emissive: 0xffffff, emissiveIntensity: P.glowStrength });
+glowMat.onBeforeCompile = sh => {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
+    '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;');
+};
+glowMat.customProgramCacheKey = () => 'glow-vertex-colour';
+const stemMat = new THREE.MeshStandardMaterial({ color: P.stemColor, roughness: 0.85 });
+const potMat = new THREE.MeshStandardMaterial({ color: P.potColor, roughness: 0.92 });
+const soilMat = new THREE.MeshStandardMaterial({ color: 0x7a5a4c, roughness: 1 });
+const centreMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 });
+const skelLineMat = new THREE.LineBasicMaterial({ color: 0x4b2d78, depthTest: false, transparent: true, opacity: 0.85 });
+const skelPointMat = new THREE.PointsMaterial({ color: 0xff3d7f, size: 5, sizeAttenuation: false, depthTest: false, transparent: true });
+
+// ---------------------------------------------------------------- petal geometry
+function superformula(phi, S) {
+  const t = S.m * phi / 4;
+  const c = Math.pow(Math.abs(Math.cos(t) / S.a), S.n2);
+  const s = Math.pow(Math.abs(Math.sin(t) / S.b), S.n3);
+  const v = c + s;
+  if (!(v > 1e-9)) return 6;
+  return Math.min(6, Math.pow(v, -1 / S.n1));
+}
+
+const _cA = new THREE.Color(), _cB = new THREE.Color(), _cP = new THREE.Color(), _c = new THREE.Color();
+
+// S: shape+bend+colour parameters. Petal lies along +Y, faces +Z, base at origin.
+function buildPetalGeo(S, len, extraBend, baseHex, tipHex) {
+  const NS = 30, NK = 11, NSP = 48;
+  // outline in polar coordinates around the base, closes at the base via cos^taper
+  const outline = [];
+  let maxX = 1e-6, maxY = 1e-6;
+  for (let j = 0; j <= NS; j++) {
+    const psi = -Math.PI / 2 + Math.PI * j / NS;
+    const r = superformula(psi, S) * Math.pow(Math.max(Math.cos(psi), 0), S.taper);
+    const x = r * Math.sin(psi), y = r * Math.cos(psi);
+    outline.push([x, y, psi]);
+    maxX = Math.max(maxX, Math.abs(x)); maxY = Math.max(maxY, y);
+  }
+  const sx = 0.5 * S.petalWidth * len / maxX, sy = len / maxY;
+
+  // spine: bend angle grows along the length (cup) + extra bend past curlStart (curl)
+  const sp = new Float32Array((NSP + 1) * 3);
+  let py = 0, pz = 0, prevTh = 0;
+  const bend = S.cup + extraBend;
+  for (let i = 0; i <= NSP; i++) {
+    const s = i / NSP;
+    const c = s > S.curlStart ? (s - S.curlStart) / (1 - S.curlStart) : 0;
+    const th = bend * s + S.curl * c * c;
+    if (i > 0) {
+      const mid = (th + prevTh) / 2, ds = len / NSP;
+      py += ds * Math.cos(mid); pz += ds * Math.sin(mid);
+    }
+    sp[i * 3] = py; sp[i * 3 + 1] = pz; sp[i * 3 + 2] = th; prevTh = th;
+  }
+  const spineAt = s => {
+    const f = clamp01(s) * NSP, i = Math.min(NSP - 1, Math.floor(f)), t = f - i;
+    return [lerp(sp[i * 3], sp[i * 3 + 3], t), lerp(sp[i * 3 + 1], sp[i * 3 + 4], t), lerp(sp[i * 3 + 2], sp[i * 3 + 5], t)];
+  };
+
+  _cA.set(baseHex); _cB.set(tipHex); _cP.set(S.patternColor);
+  const pos = [], col = [], idx = [], rib = [];
+  for (let k = 0; k <= NK; k++) {
+    const kk = k / NK;
+    for (let j = 0; j <= NS; j++) {
+      const [ox, oy, psi] = outline[j];
+      const x = kk * ox * sx, yl = kk * oy * sy, s = yl / len;
+      const [syy, szz, th] = spineAt(s);
+      let d = S.sideCup * 2 * x * x / len + S.wave * len * kk * kk * kk * Math.sin(psi * S.waveFreq * 2);
+      const ny = -Math.sin(th), nz = Math.cos(th);
+      const X = x, Y = syy + ny * d, Z = szz + nz * d;
+      pos.push(X, Y, Z);
+      if (j === NS / 2) rib.push(new V3(X, Y, Z));
+      // colour: base->tip gradient, then stripe or edge pattern
+      _c.copy(_cA).lerp(_cB, Math.pow(clamp01(s), S.gradientBias));
+      const w = Math.max(0.001, S.patternWidth);
+      let f = 0;
+      if (S.pattern === 'Stripe') f = 1 - sstep(w * 0.55, w, Math.abs(psi) / (Math.PI / 2));
+      else if (S.pattern === 'Edge') f = sstep(1 - w, 1 - w * 0.35, kk);
+      if (f > 0) _c.lerp(_cP, f);
+      const shade = 0.86 + 0.14 * Math.min(1, s * 2.5); // soft darkening at the base
+      col.push(_c.r * shade, _c.g * shade, _c.b * shade);
+    }
+  }
+  const row = NS + 1;
+  for (let k = 0; k < NK; k++) for (let j = 0; j < NS; j++) {
+    const a = k * row + j, b = a + 1, c = a + row, e = c + 1;
+    idx.push(a, c, b, b, c, e);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return { geo, rib };
+}
+
+// base orientation: petal length +Y -> +X (outward), face +Z -> +Y (up)
+const PETAL_Q = new THREE.Quaternion().multiplyQuaternions(
+  new THREE.Quaternion().setFromAxisAngle(new V3(1, 0, 0), -Math.PI / 2),
+  new THREE.Quaternion().setFromAxisAngle(new V3(0, 0, 1), -Math.PI / 2));
+
+// place a petal: azimuth around head, radius from centre, elevation from horizontal (radians)
+function placePetal(parent, geo, mat, az, radius, elev, y, rib, skel) {
+  const azG = new THREE.Group(); azG.rotation.y = az;
+  const holder = new THREE.Group(); holder.position.set(radius, y, 0); holder.rotation.z = elev;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.quaternion.copy(PETAL_Q);
+  mesh.castShadow = true;
+  holder.add(mesh); azG.add(holder); parent.add(azG);
+  if (rib && skel) {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(rib), skelLineMat);
+    line.renderOrder = 10; line.userData.skel = true;
+    mesh.add(line);
+  }
+  return mesh;
+}
+
+const SEPAL_SHAPE = { m: 2, n1: 0.9, n2: 1, n3: 1, a: 1, b: 1, taper: 0.8, petalWidth: 0.5, cup: 0.5, curl: -0.3, curlStart: 0.6, sideCup: 0.3, wave: 0, waveFreq: 0, gradientBias: 1, pattern: 'None', patternColor: '#ffffff', patternWidth: 0.1 };
+const LEAF_SHAPE = { m: 2, n1: 0.85, n2: 1, n3: 1, a: 1, b: 1, taper: 0.7, petalWidth: 0.55, cup: 0.6, curl: -0.7, curlStart: 0.55, sideCup: 0.45, wave: 0.01, waveFreq: 4, gradientBias: 1, pattern: 'None', patternColor: '#ffffff', patternWidth: 0.1 };
+
+function shade(hex, l) { const c = new THREE.Color(hex); const h = {}; c.getHSL(h, THREE.SRGBColorSpace); return hsl(h.h, h.s, Math.min(0.95, Math.max(0.05, h.l + l))); }
+
+// ---------------------------------------------------------------- plant builder
+function buildPlant(Q, g) {
+  const root = new THREE.Group();
+  const showSkel = Q.skeleton;
+  const skelGroup = new THREE.Group(); skelGroup.visible = showSkel; skelGroup.renderOrder = 10;
+
+  // pot
+  const ps = Q.potSize;
+  const prof = [[0.001, 0], [0.34, 0], [0.37, 0.03], [0.46, 0.56], [0.52, 0.57], [0.545, 0.6], [0.545, 0.72], [0.52, 0.745], [0.48, 0.735], [0.46, 0.66], [0.001, 0.66]]
+    .map(([r, y]) => new THREE.Vector2(r * ps, y * ps));
+  const pot = new THREE.Mesh(new THREE.LatheGeometry(prof, 56), potMat);
+  pot.castShadow = true; pot.receiveShadow = true;
+  root.add(pot);
+  const soilY = 0.665 * ps;
+  const soil = new THREE.Mesh(new THREE.CircleGeometry(0.462 * ps, 40), soilMat);
+  soil.rotation.x = -Math.PI / 2; soil.position.y = soilY; soil.receiveShadow = true;
+  root.add(soil);
+
+  // growth phases
+  const growS = sstep(0, 0.3, g);
+  const open = clamp01((g - 0.3) / 0.7);
+
+  // stem
+  const h = Q.stemHeight * (0.08 + 0.92 * growS);
+  const p0 = new V3(0, soilY - 0.02, 0), p1 = new V3(Q.stemBend * h, soilY + 0.55 * h, 0), p2 = new V3(Q.stemBend * 0.3 * h, soilY + h, 0);
+  const curve = new THREE.QuadraticBezierCurve3(p0, p1, p2);
+  const stem = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, Q.stemThickness * (0.45 + 0.55 * growS), 10, false), stemMat);
+  stem.castShadow = true;
+  root.add(stem);
+  skelGroup.add(Object.assign(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(24)), skelLineMat), { renderOrder: 10 }));
+
+  // leaves on the stem
+  const leafBase = shade(Q.stemColor, -0.08), leafTip = shade(Q.stemColor, 0.08);
+  for (let i = 0; i < Q.leafCount; i++) {
+    const t = 0.18 + 0.5 * (i + 0.5) / Q.leafCount;
+    const len = Q.leafSize * (0.25 + 0.75 * growS) * (1 - 0.15 * i);
+    const { geo, rib } = buildPetalGeo(LEAF_SHAPE, len, 0, leafBase, leafTip);
+    const anchor = new THREE.Group(); anchor.position.copy(curve.getPoint(t));
+    root.add(anchor);
+    placePetal(anchor, geo, petalMat, i * 2.4 + 0.6, Q.stemThickness * 0.6, 35 * DEG, 0, rib, showSkel);
+  }
+
+  // flower head
+  const head = new THREE.Group();
+  head.position.copy(p2);
+  head.quaternion.setFromUnitVectors(new V3(0, 1, 0), curve.getTangent(1).normalize());
+  head.rotateX(Q.headTilt * DEG * (0.3 + 0.7 * open));
+  head.scale.setScalar(0.3 + 0.7 * sstep(0, 0.4, g));
+  root.add(head);
+  const headSkel = new THREE.Group(); headSkel.visible = showSkel; head.add(headSkel);
+
+  // petal list
+  const dbl = Q.doublePetals;
+  const L = Math.max(1, Math.min(8, Math.round(Q.layers) * (dbl ? 2 : 1)));
+  const petals = []; // {az, r, layer, idx}
+  if (Q.mode === 'Phyllotaxis') {
+    const N = Math.max(1, Math.round(Q.petalCount) * (dbl ? 2 : 1));
+    for (let i = 0; i < N; i++) {
+      const layer = Math.min(L - 1, Math.floor((1 - (i + 0.5) / N) * L)); // 0 = outermost
+      petals.push({ az: i * Q.divergence * DEG, r: Q.spacing * Math.sqrt(i), layer, idx: i });
+    }
+  } else {
+    const n = Math.max(1, Math.round(Q.petalsPerLayer));
+    let idx = 0;
+    for (let jl = 0; jl < L; jl++) {
+      for (let k = 0; k < n; k++) {
+        petals.push({ az: (k / n) * Math.PI * 2 + jl * Q.whorlOffset * DEG, r: Q.whorlRadius * (L - jl) / L, layer: jl, idx: idx++ });
+      }
+    }
+  }
+
+  // per-layer opening (outer layers unfold first)
+  const layerOpen = [];
+  for (let jl = 0; jl < L; jl++) {
+    const start = (L > 1 ? jl / (L - 1) : 0) * 0.45;
+    layerOpen.push(sstep(start, start + 0.55, open));
+  }
+
+  const geoCache = new Map();
+  const mat = Q.glowing ? glowMat : petalMat;
+  const basePts = [];
+  for (const pt of petals) {
+    const p = layerOpen[pt.layer];
+    const tone = Q.twoTone && (pt.idx % 2 === 1);
+    const keyStr = pt.layer + (tone ? 'B' : 'A');
+    let entry = geoCache.get(keyStr);
+    if (!entry) {
+      const len = Q.petalLength * Math.pow(Q.layerShrink, pt.layer) * (0.7 + 0.3 * p);
+      entry = buildPetalGeo(Q, len, 0.85 * (1 - p), Q.baseColor, tone ? Q.toneColor : Q.tipColor);
+      geoCache.set(keyStr, entry);
+    }
+    const elevOpen = Math.min(85, Q.openAngle + pt.layer * Q.layerLift) * DEG;
+    const elev = lerp(82 * DEG, elevOpen, p);
+    const y = 0.004 * pt.layer;
+    placePetal(head, entry.geo, mat, pt.az, pt.r, elev, y, entry.rib, showSkel);
+    basePts.push(new V3(pt.r * Math.cos(pt.az), y, -pt.r * Math.sin(pt.az)));
+  }
+  // skeleton: petal bases + spiral / rings
+  if (basePts.length) {
+    const pts = new THREE.Points(new THREE.BufferGeometry().setFromPoints(basePts), skelPointMat); pts.renderOrder = 11;
+    headSkel.add(pts);
+    if (Q.mode === 'Phyllotaxis') {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(basePts), skelLineMat); l.renderOrder = 10; headSkel.add(l);
+    } else {
+      const n = Math.max(1, Math.round(Q.petalsPerLayer));
+      for (let jl = 0; jl < L; jl++) {
+        const ring = basePts.slice(jl * n, jl * n + n);
+        const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring), skelLineMat); l.renderOrder = 10; headSkel.add(l);
+      }
+    }
+  }
+
+  // sepals
+  const sepOpen = sstep(0, 0.6, open);
+  const sc = Math.round(Q.sepalCount);
+  if (sc > 0) {
+    const { geo, rib } = buildPetalGeo(SEPAL_SHAPE, Q.sepalLength, 0.5 * (1 - sepOpen), leafBase, leafTip);
+    for (let i = 0; i < sc; i++) placePetal(head, geo, petalMat, (i / sc) * Math.PI * 2 + 0.3, 0.02, lerp(78, -25, sepOpen) * DEG, -0.01, rib, showSkel);
+  }
+
+  // centre: tiny spheres on the same phyllotaxis spiral, on a dome
+  const cc = Math.round(Q.centreCount);
+  if (cc > 0) {
+    const sphere = new THREE.SphereGeometry(1, 10, 8);
+    const inst = new THREE.InstancedMesh(sphere, centreMat, cc);
+    inst.castShadow = true;
+    const Rmax = Q.centreSpacing * Math.sqrt(cc) + 1e-6;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new V3(), pv = new V3();
+    const c1 = new THREE.Color(Q.centreColor), c2 = new THREE.Color(Q.centreColor2), cc3 = new THREE.Color();
+    const cPts = [];
+    const cs = 0.5 + 0.5 * open;
+    for (let i = 0; i < cc; i++) {
+      const a = i * Q.divergence * DEG, r = Q.centreSpacing * Math.sqrt(i) * cs, u = r / (Rmax * cs);
+      pv.set(r * Math.cos(a), 0.01 + Q.centreDome * (1 - u * u) * cs, -r * Math.sin(a));
+      sc3.setScalar(Q.centreDotSize * (1 - 0.35 * u) * cs);
+      m4.compose(pv, q, sc3);
+      inst.setMatrixAt(i, m4);
+      inst.setColorAt(i, cc3.copy(c1).lerp(c2, u));
+      cPts.push(pv.clone());
+    }
+    head.add(inst);
+    const pts = new THREE.Points(new THREE.BufferGeometry().setFromPoints(cPts), skelPointMat); pts.renderOrder = 11;
+    headSkel.add(pts);
+  }
+
+  // skeleton visibility for everything tagged
+  root.add(skelGroup);
+  root.traverse(o => { if (o.userData.skel) o.visible = showSkel; });
+  root.userData.headTop = p2.y + 0.3;
+  return root;
+}
+
+// ---------------------------------------------------------------- scene state
+let content = null;
+let gridMode = false;
+let dirty = true;
+let playing = false;
+const gridSeeds = [];
+const labelsEl = document.getElementById('labels');
+let labelEls = [];
+let savedCam = null;
+
+function disposeTree(obj) {
+  obj.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+}
+
+function rebuild() {
+  if (content) { scene.remove(content); disposeTree(content); }
+  scene.background.set(P.bgColor);
+  stemMat.color.set(P.stemColor);
+  potMat.color.set(P.potColor);
+  glowMat.emissiveIntensity = P.glowStrength;
+  bloomPass.strength = P.bloomStrength;
+  bloomPass.radius = P.bloomRadius;
+  bloomPass.threshold = P.bloomThreshold;
+
+  labelsEl.innerHTML = ''; labelEls = [];
+  let anyGlow = false;
+  if (!gridMode) {
+    content = buildPlant(P, P.grow);
+    anyGlow = P.glowing;
+  } else {
+    content = new THREE.Group();
+    gridSeeds.length = 0;
+    const sp = 3.1 * Math.max(0.8, P.potSize);
+    for (let i = 0; i < 9; i++) {
+      const s = (P.seed | 0) + i;
+      const Q = { ...P, ...genParams(s), seed: s };
+      const plant = buildPlant(Q, P.grow);
+      const col = i % 3, row = Math.floor(i / 3);
+      plant.position.set((col - 1) * sp, 0, (row - 1) * sp);
+      plant.userData.gridSeed = s;
+      content.add(plant);
+      gridSeeds.push(s);
+      anyGlow = anyGlow || Q.glowing;
+      const r = rarityOf(Q);
+      const el = document.createElement('div');
+      el.className = 'glabel';
+      el.innerHTML = `<span class="seedtxt">#${s}</span><span class="badge ${r}">${r}</span>`;
+      el.userData = { pos: new V3((col - 1) * sp, -0.05, (row - 1) * sp + 0.75 * P.potSize) };
+      labelsEl.appendChild(el); labelEls.push(el);
+    }
+  }
+  bloomPass.enabled = anyGlow;
+  scene.add(content);
+  updateBadge();
+}
+
+const _pv = new V3();
+function updateLabels() {
+  if (!labelEls.length) return;
+  for (const el of labelEls) {
+    _pv.copy(el.userData.pos).project(camera);
+    const vis = _pv.z < 1;
+    el.style.display = vis ? '' : 'none';
+    el.style.left = ((_pv.x + 1) / 2 * innerWidth) + 'px';
+    el.style.top = ((1 - _pv.y) / 2 * innerHeight) + 'px';
+  }
+}
+
+// ---------------------------------------------------------------- UI
+const seedInput = document.getElementById('seed');
+const badgeEl = document.getElementById('badge');
+const traitsEl = document.getElementById('traits');
+const msgEl = document.getElementById('msg');
+const gridBtn = document.getElementById('grid');
+const skelBtn = document.getElementById('skel');
+const hintEl = document.getElementById('hint');
+
+function updateBadge() {
+  if (gridMode) {
+    badgeEl.className = 'badge Common'; badgeEl.textContent = `Seeds ${P.seed}–${P.seed + 8}`;
+    traitsEl.textContent = '';
+  } else {
+    const r = rarityOf(P);
+    badgeEl.className = 'badge ' + r; badgeEl.textContent = r;
+    traitsEl.textContent = traitText(P);
+  }
+  skelBtn.classList.toggle('on', P.skeleton);
+}
+
+const gui = new GUI({ title: 'Flower controls', width: 300 });
+const fPlace = gui.addFolder('Petal placement');
+fPlace.add(P, 'mode', ['Phyllotaxis', 'Whorl']).name('Arrangement');
+fPlace.add(P, 'petalCount', 1, 60, 1).name('Spiral: petal count');
+fPlace.add(P, 'divergence', 90, 180, 0.001).name('Spiral: angle step (°)');
+fPlace.add(P, 'spacing', 0, 0.12, 0.001).name('Spiral: spacing c');
+fPlace.add(P, 'petalsPerLayer', 2, 14, 1).name('Whorl: petals per layer');
+fPlace.add(P, 'whorlOffset', 0, 180, 0.1).name('Whorl: layer rotation (°)');
+fPlace.add(P, 'whorlRadius', 0, 0.3, 0.001).name('Whorl: ring radius');
+
+const fLayers = gui.addFolder('Layers');
+fLayers.add(P, 'layers', 1, 4, 1).name('Petal layers');
+fLayers.add(P, 'layerShrink', 0.4, 1, 0.01).name('Inner layer size');
+fLayers.add(P, 'layerLift', 0, 35, 0.1).name('Inner layer uprightness (°)');
+fLayers.add(P, 'openAngle', -30, 70, 0.1).name('Outer petal angle (°)');
+
+const fShape = gui.addFolder('Petal shape (superformula)');
+fShape.add(P, 'm', 0, 24, 0.01).name('m: lobe count');
+fShape.add(P, 'n1', 0.1, 10, 0.01).name('n1: overall roundness');
+fShape.add(P, 'n2', 0.1, 10, 0.01).name('n2: lobe sharpness A');
+fShape.add(P, 'n3', 0.1, 10, 0.01).name('n3: lobe sharpness B');
+fShape.add(P, 'a', 0.3, 2, 0.01).name('a: stretch A');
+fShape.add(P, 'b', 0.3, 2, 0.01).name('b: stretch B');
+fShape.add(P, 'taper', 0.1, 3, 0.01).name('Base taper');
+fShape.add(P, 'petalLength', 0.15, 1.4, 0.01).name('Petal length');
+fShape.add(P, 'petalWidth', 0.15, 2, 0.01).name('Petal width');
+
+const fBend = gui.addFolder('Petal bend');
+fBend.add(P, 'cup', -2, 3, 0.01).name('Cup (bend along length)');
+fBend.add(P, 'curl', -4, 4, 0.01).name('Tip curl');
+fBend.add(P, 'curlStart', 0.1, 0.95, 0.01).name('Curl starts at');
+fBend.add(P, 'sideCup', -1.5, 1.5, 0.01).name('Side cup (across width)');
+fBend.add(P, 'wave', 0, 0.15, 0.001).name('Edge ruffle');
+fBend.add(P, 'waveFreq', 0, 14, 1).name('Ruffle count');
+
+const fCentre = gui.addFolder('Centre');
+fCentre.add(P, 'centreCount', 0, 400, 1).name('Dot count');
+fCentre.add(P, 'centreSpacing', 0.004, 0.05, 0.001).name('Dot spacing');
+fCentre.add(P, 'centreDotSize', 0.004, 0.06, 0.001).name('Dot size');
+fCentre.add(P, 'centreDome', 0, 0.3, 0.001).name('Dome height');
+
+const fCol = gui.addFolder('Colours');
+fCol.addColor(P, 'baseColor').name('Petal base');
+fCol.addColor(P, 'tipColor').name('Petal tip');
+fCol.add(P, 'gradientBias', 0.2, 4, 0.01).name('Gradient bias');
+fCol.add(P, 'pattern', ['None', 'Stripe', 'Edge']).name('Pattern');
+fCol.addColor(P, 'patternColor').name('Stripe / edge colour');
+fCol.add(P, 'patternWidth', 0.02, 0.6, 0.01).name('Pattern width');
+fCol.addColor(P, 'toneColor').name('Two-tone tip colour');
+fCol.addColor(P, 'centreColor').name('Centre inner');
+fCol.addColor(P, 'centreColor2').name('Centre outer');
+
+const fRare = gui.addFolder('Rare traits');
+fRare.add(P, 'doublePetals').name('Double petals (5%)');
+fRare.add(P, 'twoTone').name('Two-tone (5%)');
+fRare.add(P, 'glowing').name('Glowing (2%)');
+fRare.add(P, 'glowStrength', 0, 6, 0.01).name('Glow strength');
+fRare.add(P, 'bloomStrength', 0, 3, 0.01).name('Bloom strength');
+fRare.add(P, 'bloomRadius', 0, 1, 0.01).name('Bloom radius');
+fRare.add(P, 'bloomThreshold', 0.3, 2, 0.01).name('Bloom threshold');
+
+const fStem = gui.addFolder('Stem, leaves & pot');
+fStem.add(P, 'stemHeight', 0.3, 3, 0.01).name('Stem height');
+fStem.add(P, 'stemThickness', 0.01, 0.09, 0.001).name('Stem thickness');
+fStem.add(P, 'stemBend', -0.6, 0.6, 0.01).name('Stem bend');
+fStem.add(P, 'headTilt', 0, 70, 0.1).name('Flower tilt (°)');
+fStem.add(P, 'leafCount', 0, 4, 1).name('Leaves');
+fStem.add(P, 'leafSize', 0.15, 1.1, 0.01).name('Leaf size');
+fStem.add(P, 'sepalCount', 0, 10, 1).name('Sepals');
+fStem.add(P, 'sepalLength', 0.05, 0.7, 0.01).name('Sepal length');
+fStem.add(P, 'potSize', 0.5, 1.6, 0.01).name('Pot size');
+fStem.addColor(P, 'stemColor').name('Stem colour');
+fStem.addColor(P, 'potColor').name('Pot colour');
+fStem.addColor(P, 'bgColor').name('Background');
+
+const fView = gui.addFolder('Growth & view');
+const growCtrl = fView.add(P, 'grow', 0, 1, 0.001).name('Grow (bud → open)');
+fView.add(P, 'skeleton').name('Show skeleton');
+fView.add({ play: () => startPlay() }, 'play').name('▶ Play growth');
+
+[fPlace, fShape, fBend, fCentre, fCol, fStem].forEach(f => f.close());
+gui.onChange(e => { if (e.property === 'grow') playing = false; dirty = true; });
+
+function syncUI() {
+  seedInput.value = P.seed;
+  gui.controllersRecursive().forEach(c => c.updateDisplay());
+  updateBadge();
+}
+
+function applySeed(s) {
+  s = Math.max(0, Math.floor(Number(s) || 0));
+  P.seed = s;
+  Object.assign(P, genParams(s));
+  syncUI();
+  dirty = true;
+}
+
+function startPlay() {
+  if (P.grow >= 0.999) P.grow = 0;
+  playing = true; dirty = true;
+}
+
+function setGrid(on) {
+  if (on === gridMode) return;
+  gridMode = on;
+  gridBtn.classList.toggle('on', on);
+  if (on) {
+    savedCam = { pos: camera.position.clone(), target: controls.target.clone() };
+    const s = Math.max(0.8, P.potSize) * Math.max(1, 1.5 / camera.aspect);
+    camera.position.set(0, 9.5 * s, 11.5 * s);
+    controls.target.set(0, 1.1, 0);
+    hintEl.textContent = 'Click a flower to open it big';
+  } else {
+    if (savedCam) { camera.position.copy(savedCam.pos); controls.target.copy(savedCam.target); }
+    hintEl.textContent = 'Drag to orbit · wheel to zoom';
+  }
+  renderer.domElement.style.cursor = on ? 'pointer' : '';
+  dirty = true;
+}
+
+seedInput.addEventListener('change', () => applySeed(seedInput.value));
+document.getElementById('rnd').onclick = () => applySeed(Math.floor(Math.random() * 1000000));
+gridBtn.onclick = () => setGrid(!gridMode);
+document.getElementById('play').onclick = startPlay;
+skelBtn.onclick = () => { P.skeleton = !P.skeleton; syncUI(); dirty = true; };
+
+const pasteEl = document.getElementById('paste');
+function flash(t) { msgEl.textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => msgEl.textContent = '', 2200); }
+document.getElementById('copy').onclick = async () => {
+  const txt = JSON.stringify(P, null, 1);
+  pasteEl.value = txt;
+  try { await navigator.clipboard.writeText(txt); flash('Settings copied to clipboard.'); }
+  catch { pasteEl.select(); try { document.execCommand('copy'); flash('Settings copied.'); } catch { flash('Copy the text from the box.'); } }
+};
+document.getElementById('apply').onclick = () => {
+  try {
+    const o = JSON.parse(pasteEl.value);
+    let n = 0;
+    for (const k in o) if (k in P && typeof o[k] === typeof P[k]) { P[k] = o[k]; n++; }
+    playing = false;
+    syncUI(); dirty = true;
+    flash(`Applied ${n} settings.`);
+  } catch (e) { flash('Could not read JSON: ' + e.message); }
+};
+
+// grid picking
+const ray = new THREE.Raycaster();
+let downXY = null;
+renderer.domElement.addEventListener('pointerdown', e => { downXY = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!gridMode || !downXY) return;
+  if (Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]) > 6) return;
+  const nd = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(nd, camera);
+  const meshes = [];
+  content.traverse(o => { if (o.isMesh) meshes.push(o); });
+  const hit = ray.intersectObjects(meshes, false)[0];
+  if (!hit) return;
+  let o = hit.object;
+  while (o && o.userData.gridSeed === undefined) o = o.parent;
+  if (!o) return;
+  const s = o.userData.gridSeed;
+  setGrid(false);
+  applySeed(s);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+
+// ---------------------------------------------------------------- loop
+const clock = new THREE.Clock();
+function frame() {
+  const dt = Math.min(0.05, clock.getDelta());
+  if (playing) {
+    P.grow = Math.min(1, P.grow + dt / 4.5);
+    growCtrl.updateDisplay();
+    dirty = true;
+    if (P.grow >= 1) playing = false;
+  }
+  if (dirty) { dirty = false; rebuild(); }
+  controls.update();
+  updateLabels();
+  composer.render();
+  requestAnimationFrame(frame);
+}
+
+applySeed(7);
+frame();
+</script>
+</body>
+</html>

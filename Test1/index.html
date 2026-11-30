@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>L-system plant — 3D turtle</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f3ebf6;
+    font-family: ui-rounded, "Segoe UI", system-ui, -apple-system, sans-serif; color: #3d3550; }
+  canvas { display: block; touch-action: none; outline: none; }
+
+  #panel { position: fixed; left: 12px; top: 12px; width: 300px; max-height: calc(100vh - 24px);
+    overflow: auto; box-sizing: border-box; padding: 12px 14px 12px; border-radius: 14px;
+    background: rgba(255,255,255,.84); backdrop-filter: blur(8px);
+    box-shadow: 0 6px 24px rgba(80,60,110,.12); font-size: 12.5px; z-index: 5; }
+  #panel h1 { font-size: 15px; margin: 0 0 3px; letter-spacing: .01em; }
+  #panel p { margin: 0 0 6px; color: #6b6280; line-height: 1.4; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; font-weight: 600; user-select: none; }
+  textarea { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px;
+    font: 11.5px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; color: #2f2840;
+    background: #fbf8fd; border: 1px solid #ddd2e8; border-radius: 8px; resize: vertical; }
+  textarea:focus { outline: 2px solid #cdb6ea; border-color: transparent; }
+  #rules { height: 200px; white-space: pre; overflow: auto; }
+  #paste { height: 78px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; background: #b495d8;
+    color: #fff; padding: 6px 12px; cursor: pointer; margin-top: 6px; }
+  button:hover { background: #a17fc9; }
+  button.ghost { background: #ece4f4; color: #5b4f75; }
+  button.ghost:hover { background: #e1d6ee; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .muted { color: #8a819c; font-size: 11px; }
+  .legend { margin-top: 6px; color: #6b6280; font-size: 11px; line-height: 1.6; }
+  .legend code { background: #efe7f6; border-radius: 4px; padding: 0 3px; font-size: 11px; }
+  #status { margin-top: 10px; font-size: 11.5px; color: #6b6280; line-height: 1.45; }
+  #status .err { color: #c0392b; display: block; }
+  #status .warn { color: #a8650a; display: block; }
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 20;
+    background: #3d3550; color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 13px;
+    opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #toast.show { opacity: .93; }
+
+  /* lil-gui: soft light theme */
+  .lil-gui {
+    --background-color: rgba(255,255,255,.86);
+    --text-color: #3d3550;
+    --title-background-color: #eee5f6;
+    --title-text-color: #3d3550;
+    --widget-color: #ebe4f2;
+    --hover-color: #e0d6ec;
+    --focus-color: #d6c9e6;
+    --number-color: #8a5cc0;
+    --string-color: #4f8a5b;
+    --font-family: ui-rounded, "Segoe UI", system-ui, sans-serif;
+    --font-size: 11.5px;
+    --input-font-size: 11.5px;
+    --name-width: 47%;
+    --widget-border-radius: 5px;
+  }
+  .lil-gui.autoPlace { top: 12px; right: 12px; max-height: calc(100vh - 24px);
+    border-radius: 14px; box-shadow: 0 6px 24px rgba(80,60,110,.12); backdrop-filter: blur(8px); }
+  .lil-gui .title { font-weight: 600; }
+  .lil-gui.root > .title { border-radius: 14px 14px 0 0; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="panel">
+  <h1>L-system plant</h1>
+  <p>A bracketed L-system grammar is rewritten, then read by a 3D turtle. Drag to orbit, wheel to zoom.</p>
+
+  <details open>
+    <summary>Rules</summary>
+    <textarea id="rules" spellcheck="false" autocomplete="off"></textarea>
+    <div class="row">
+      <button id="regen">Re-generate</button>
+      <button id="resetRules" class="ghost">Reset to preset</button>
+      <span class="muted">Ctrl+Enter</span>
+    </div>
+    <div class="legend">
+      <code>F</code> draw a segment · <code>+</code> <code>-</code> yaw · <code>&amp;</code> <code>^</code> pitch ·
+      <code>\</code> <code>/</code> roll · <code>|</code> turn around · <code>[</code> <code>]</code> start / end a branch ·
+      other letters are placeholders that only get rewritten.<br>
+      <code>A (0.3) -&gt; …</code> gives a rule a weight; several rules for one letter are picked at random (seeded).
+      <code>+(30)</code> turns by an exact angle instead of the slider's. <code>#</code> starts a comment.
+    </div>
+  </details>
+
+  <details>
+    <summary>Paste settings</summary>
+    <textarea id="paste" spellcheck="false" placeholder="Paste settings JSON from “Copy settings” here"></textarea>
+    <button id="apply">Apply settings</button>
+  </details>
+
+  <div id="status"></div>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* =====================================================================
+   Seeded randomness (mulberry32, one independent stream per purpose so
+   e.g. changing leaf density never reshuffles the branch structure)
+   ===================================================================== */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function rngFor(seed, stream) {
+  let h = (seed ^ Math.imul(stream + 1, 0x9E3779B1)) | 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85EBCA6B);
+  h = Math.imul(h ^ (h >>> 13), 0xC2B2AE35);
+  return mulberry32((h ^ (h >>> 16)) >>> 0);
+}
+const STREAM = { rules: 1, turtle: 2, leaves: 3, flowers: 4 };
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const clamp01 = v => clamp(v, 0, 1);
+const fract = v => v - Math.floor(v);
+const easeOutQuad = x => x * (2 - x);
+const easeOutBack = x => { const c1 = 1.5, c3 = c1 + 1, y = x - 1; return 1 + c3 * y * y * y + c1 * y * y; };
+
+/* =====================================================================
+   Presets
+   ===================================================================== */
+const BASE = {
+  iterations: 4,
+  grow: 1, playSeconds: 6, growOverlap: 2,
+  angle: 25, twist: 30, angleRandom: 0.15,
+  segLength: 0.2, lengthShrink: 0.9, lengthRandom: 0.1,
+  baseThickness: 0.06, thicknessTaper: 0.72, taperAlong: 0.95, droop: 0,
+  leafSize: 0.22, leafWidth: 0.5, leafDensity: 0.8, leavesPerNode: 1, leafTilt: 45, leafRoll: 1, leafLevel: 2,
+  flowerSize: 0.16, flowerAmount: 0.5, petalCup: 0.35, flowerUpturn: 0.4,
+  sizeVariation: 0.25, colourVariation: 0.35,
+  stemColour: '#9a8566', leafColour: '#86c27f', flowerColour: '#f5a3c7', flowerCentreColour: '#ffd36e',
+  potColour: '#e39b7b', soilColour: '#7b5b4c', background: '#f3ebf6', potSize: 1,
+};
+
+const PRESETS = {
+  'Bush': {
+    rules: String.raw`# Bush: three-way branching that rolls around each stem
+# (in the spirit of ABOP fig. 1.25). Several rules for one
+# letter = seeded random pick; (number) = the rule's weight.
+axiom: A
+A (0.55) -> [&FA]/////[&FA]///////[&FA]
+A (0.30) -> [&FA]///////[&FA]
+A (0.15) -> [&FA]/////[&A]
+F (0.75) -> S/////F
+F (0.25) -> SF
+S -> F`,
+    values: {
+      iterations: 5, angle: 22.5, twist: 22.5, angleRandom: 0.2,
+      segLength: 0.15, lengthShrink: 0.97, lengthRandom: 0.15,
+      baseThickness: 0.085, thicknessTaper: 0.72, taperAlong: 0.93, droop: 0.01,
+      leafSize: 0.23, leafWidth: 0.55, leafDensity: 0.8, leavesPerNode: 1, leafTilt: 50, leafRoll: 1,
+      flowerSize: 0.19, flowerAmount: 0.55, petalCup: 0.3, flowerUpturn: 0.5,
+      stemColour: '#9c8668', leafColour: '#8cc47e', flowerColour: '#f7a1c4', flowerCentreColour: '#ffd36e',
+      background: '#f4ecf6',
+    },
+  },
+  'Fern-like': {
+    rules: String.raw`# Fern-like: arching fronds. Each frond keeps adding pairs
+# of side branches (pinnae) that keep growing, so the oldest,
+# lowest pinnae end up longest. Leaflets sit on level-2 segments.
+axiom: [&(32)X]/[&(40)X]/[&(30)X]/[&(44)X]/[&(36)X]
+X (0.8) -> F[+FP][-FP]F[+FP][-FP]F[+FP][-FP]X
+X (0.2) -> F[+FP][-FP]F[+FP][-FP]X
+P -> FP`,
+    values: {
+      iterations: 5, angle: 62, twist: 72, angleRandom: 0.08,
+      segLength: 0.26, lengthShrink: 0.7, lengthRandom: 0.06,
+      baseThickness: 0.04, thicknessTaper: 0.6, taperAlong: 0.96, droop: 0.075,
+      leafSize: 0.17, leafWidth: 0.42, leafDensity: 1, leavesPerNode: 2, leafTilt: 62, leafRoll: 0.04,
+      flowerSize: 0.07, flowerAmount: 0.12, petalCup: 0.6, flowerUpturn: 0.3,
+      stemColour: '#7fa56a', leafColour: '#7cc48f', flowerColour: '#f9e27d', flowerCentreColour: '#f6b26b',
+      background: '#e8f3ee',
+    },
+  },
+  'Upright stalk': {
+    rules: String.raw`# Upright stalk: one tall stem; side shoots spiral around it
+# by the twist angle (137.5 deg = golden angle). Shoots keep
+# growing, so the lowest are longest, like a flower spike.
+axiom: FFA
+A (0.7) -> F[&B]/F[&B]/F[&B]/A
+A (0.3) -> F[&B]//F[&B]/A
+B -> F[-C][+C]FB
+C (0.6) -> FC
+C (0.4) -> F`,
+    values: {
+      iterations: 5, angle: 42, twist: 137.5, angleRandom: 0.12,
+      segLength: 0.15, lengthShrink: 0.92, lengthRandom: 0.1,
+      baseThickness: 0.06, thicknessTaper: 0.55, taperAlong: 0.975, droop: -0.03,
+      leafSize: 0.26, leafWidth: 0.4, leafDensity: 0.9, leavesPerNode: 2, leafTilt: 45, leafRoll: 0.3,
+      flowerSize: 0.17, flowerAmount: 0.5, petalCup: 0.45, flowerUpturn: 0.3,
+      stemColour: '#82a86b', leafColour: '#8fc98a', flowerColour: '#b79cf0', flowerCentreColour: '#fff1a8',
+      background: '#fbefe6',
+    },
+  },
+};
+
+/* =====================================================================
+   Parameters and slider ranges
+   ===================================================================== */
+const params = { preset: 'Bush', seed: 7, showSkeleton: false, turntable: false, ...BASE };
+
+const RANGES = {
+  iterations: [1, 5, 1],
+  grow: [0, 1, 0.001], playSeconds: [1, 20, 0.5], growOverlap: [1, 20, 1],
+  angle: [0, 90, 0.5], twist: [0, 180, 0.5], angleRandom: [0, 1, 0.01],
+  segLength: [0.02, 0.6, 0.005], lengthShrink: [0.4, 1.1, 0.01], lengthRandom: [0, 0.6, 0.01],
+  baseThickness: [0.005, 0.2, 0.001], thicknessTaper: [0.3, 1, 0.01], taperAlong: [0.8, 1, 0.005],
+  droop: [-0.4, 0.4, 0.005],
+  leafSize: [0, 0.6, 0.005], leafWidth: [0.1, 1.2, 0.01], leafDensity: [0, 1, 0.01],
+  leavesPerNode: [1, 4, 1], leafTilt: [0, 100, 1], leafRoll: [0, 1, 0.01], leafLevel: [0, 6, 1],
+  flowerSize: [0, 0.6, 0.005], flowerAmount: [0, 1, 0.01], petalCup: [0, 1, 0.01], flowerUpturn: [0, 1, 0.01],
+  sizeVariation: [0, 0.8, 0.01], colourVariation: [0, 1, 0.01],
+  potSize: [0.4, 2, 0.01],
+};
+
+/* =====================================================================
+   L-system: parse, expand
+   ===================================================================== */
+function parseRules(text) {
+  const rules = {};
+  let axiom = null;
+  const errors = [];
+  text.split(/\r?\n/).forEach((raw, idx) => {
+    const line = raw.replace(/#.*$/, '').trim();
+    if (!line) return;
+    let m = line.match(/^(?:axiom|start|ω)\s*[:=]\s*(.+)$/i);
+    if (m) { axiom = m[1].replace(/\s+/g, ''); return; }
+    m = line.match(/^(\S)\s*(?:\(\s*([0-9]*\.?[0-9]+)\s*\))?\s*(?:->|→|=>)\s*(.*)$/);
+    if (m) {
+      const w = m[2] !== undefined ? parseFloat(m[2]) : 1;
+      if (!(w > 0)) { errors.push(`Line ${idx + 1}: weight must be above 0`); return; }
+      (rules[m[1]] ||= []).push({ w, body: m[3].replace(/\s+/g, '') });
+      return;
+    }
+    errors.push(`Line ${idx + 1}: can't read “${line.slice(0, 40)}”`);
+  });
+  for (const k in rules) rules[k].total = rules[k].reduce((s, r) => s + r.w, 0);
+  if (!axiom) errors.push('Missing an “axiom: …” line.');
+  return { axiom, rules, errors };
+}
+
+const MAX_SYMBOLS = 400000, MAX_SEGS = 60000, MAX_LEAVES = 100000;
+
+function expand(sys, iterations, seed) {
+  const rng = rngFor(seed, STREAM.rules);
+  let s = sys.axiom, done = 0, truncated = false;
+  for (let it = 0; it < iterations; it++) {
+    const out = [];
+    let len = 0;
+    for (let i = 0; i < s.length; i++) {
+      const opts = sys.rules[s[i]];
+      let piece;
+      if (!opts) piece = s[i];
+      else if (opts.length === 1) piece = opts[0].body;
+      else {
+        let r = rng() * opts.total;
+        piece = opts[opts.length - 1].body;
+        for (const o of opts) { r -= o.w; if (r < 0) { piece = o.body; break; } }
+      }
+      out.push(piece);
+      len += piece.length;
+      if (len > MAX_SYMBOLS) { truncated = true; break; }
+    }
+    if (truncated) break;
+    s = out.join('');
+    done++;
+  }
+  return { str: s, done, truncated };
+}
+
+/* =====================================================================
+   3D turtle interpretation
+   H (heading) = local +Y, L (left) = local +X, U (up) = local +Z
+   ===================================================================== */
+const UP = new THREE.Vector3(0, 1, 0);
+const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new THREE.Vector3(0, 0, 1);
+
+function angleArg(str, i, def) {
+  if (str[i + 1] === '(') {
+    const close = str.indexOf(')', i + 2);
+    if (close > i) {
+      const v = parseFloat(str.slice(i + 2, close));
+      return [Number.isFinite(v) ? v : def, close];
+    }
+  }
+  return [def, i];
+}
+
+function interpret(str, P, seed) {
+  const rng = rngFor(seed, STREAM.turtle);
+  const D = Math.PI / 180;
+  const minR = Math.max(0.0012, P.baseThickness * 0.03);
+  const segs = [];
+  const pos = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const tq = new THREE.Quaternion();
+  const H = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  const stack = [];
+  let depth = 0, radius = P.baseThickness, last = -1, truncated = false, maxDepth = 0;
+
+  const turn = (ax, deg) => { tq.setFromAxisAngle(ax, deg * D); q.multiply(tq).normalize(); };
+  const jit = () => 1 + (rng() * 2 - 1) * P.angleRandom;
+
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (c === 'F' || c === 'f') {
+      const len = P.segLength * Math.pow(P.lengthShrink, depth) * (1 + (rng() * 2 - 1) * P.lengthRandom);
+      H.set(0, 1, 0).applyQuaternion(q);
+      if (c === 'f') { pos.addScaledVector(H, len); last = -1; continue; }
+      const p0 = pos.clone();
+      pos.addScaledVector(H, len);
+      const r1 = Math.max(minR, radius * P.taperAlong);
+      const parent = last;
+      const along = parent >= 0 && segs[parent].depth === depth ? segs[parent].along + 1 : 0;
+      segs.push({ p0, p1: pos.clone(), dir: H.clone(), q: q.clone(), len, r0: radius, r1, depth, parent, along, children: 0 });
+      if (parent >= 0) segs[parent].children++;
+      last = segs.length - 1;
+      radius = r1;
+      if (depth > maxDepth) maxDepth = depth;
+      // tropism: bend heading toward gravity (positive) or light (negative)
+      if (P.droop !== 0) {
+        const m = Math.hypot(H.x, H.z);
+        if (m > 1e-5) {
+          axis.set(H.z / m, 0, -H.x / m);
+          tq.setFromAxisAngle(axis, P.droop * m);
+          q.premultiply(tq).normalize();
+        }
+      }
+      if (segs.length >= MAX_SEGS) { truncated = true; break; }
+      continue;
+    }
+    switch (c) {
+      case '+': { const [a, n] = angleArg(str, i, P.angle); i = n; turn(AZ, a * jit()); break; }
+      case '-': { const [a, n] = angleArg(str, i, P.angle); i = n; turn(AZ, -a * jit()); break; }
+      case '&': { const [a, n] = angleArg(str, i, P.angle); i = n; turn(AX, a * jit()); break; }
+      case '^': { const [a, n] = angleArg(str, i, P.angle); i = n; turn(AX, -a * jit()); break; }
+      case '\\': { const [a, n] = angleArg(str, i, P.twist); i = n; turn(AY, a * jit()); break; }
+      case '/': { const [a, n] = angleArg(str, i, P.twist); i = n; turn(AY, -a * jit()); break; }
+      case '|': turn(AZ, 180); break;
+      case '[':
+        stack.push([pos.clone(), q.clone(), depth, radius, last]);
+        depth++;
+        radius = Math.max(minR, radius * P.thicknessTaper);
+        break;
+      case ']':
+        if (stack.length) {
+          const s = stack.pop();
+          pos.copy(s[0]); q.copy(s[1]); depth = s[2]; radius = s[3]; last = s[4];
+        }
+        break;
+      default: break; // placeholders, digits, unknown symbols
+    }
+  }
+
+  /* ---- leaves: at segment ends from the chosen level upward ---- */
+  const rngL = rngFor(seed, STREAM.leaves);
+  const leaves = [];
+  const per = Math.round(P.leavesPerNode);
+  const tiltQ = new THREE.Quaternion().setFromAxisAngle(AZ, P.leafTilt * D);
+  const rollQ = new THREE.Quaternion();
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    for (let k = 0; k < 4; k++) { // always draw the same randoms so other sliders stay stable
+      const a = rngL(), b = rngL(), c = rngL(), vh = rngL(), vs = rngL(), vl = rngL();
+      if (k >= per || s.depth < P.leafLevel || a >= P.leafDensity || leaves.length >= MAX_LEAVES) continue;
+      const roll = (k / per) * Math.PI * 2
+        + (per === 1 ? (s.along % 2) * Math.PI : 0)
+        + (b * 2 - 1) * Math.PI * P.leafRoll;
+      rollQ.setFromAxisAngle(AY, roll);
+      leaves.push({ p: s.p1, q: s.q.clone().multiply(rollQ).multiply(tiltQ), sv: c * 2 - 1,
+        cv: [vh * 2 - 1, vs * 2 - 1, vl * 2 - 1], seg: i });
+    }
+  }
+
+  /* ---- flowers: at terminal tips ---- */
+  const rngF = rngFor(seed, STREAM.flowers);
+  const flowers = [];
+  const fdir = new THREE.Vector3();
+  const spin = new THREE.Quaternion();
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const a = rngF(), b = rngF(), c = rngF(), vh = rngF(), vs = rngF(), vl = rngF();
+    if (s.children > 0 || a >= P.flowerAmount) continue;
+    fdir.copy(s.dir).lerp(UP, P.flowerUpturn);
+    if (fdir.lengthSq() < 1e-6) fdir.copy(UP);
+    fdir.normalize();
+    spin.setFromAxisAngle(AY, b * Math.PI * 2);
+    const fq = new THREE.Quaternion().setFromUnitVectors(UP, fdir).multiply(spin);
+    flowers.push({ p: s.p1.clone().addScaledVector(fdir, s.r1 * 0.5), q: fq, sv: c * 2 - 1,
+      cv: [vh * 2 - 1, vs * 2 - 1, vl * 2 - 1], seg: i });
+  }
+
+  return { segs, leaves, flowers, truncated, maxDepth };
+}
+
+/* =====================================================================
+   Renderer, scene, camera, lights
+   ===================================================================== */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(params.background);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.02, 200);
+camera.position.set(3, 3, 7);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.4;
+controls.maxDistance = 80;
+controls.maxPolarAngle = Math.PI * 0.56;
+controls.autoRotateSpeed = 1.2;
+controls.target.set(0, 1.5, 0);
+
+scene.add(new THREE.HemisphereLight(0xfff6ef, 0xd8cde6, 0.9));
+const KEY_DIR = new THREE.Vector3(0.55, 1.0, 0.7).normalize();
+const key = new THREE.DirectionalLight(0xfff0e2, 2.1);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.015;
+scene.add(key, key.target);
+const fill = new THREE.DirectionalLight(0xe4ebff, 0.55);
+fill.position.set(-5, 2, 1.5);
+scene.add(fill);
+const rim = new THREE.DirectionalLight(0xffffff, 0.75);
+rim.position.set(-1.5, 3.5, -5);
+scene.add(rim);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80),
+  new THREE.ShadowMaterial({ color: 0x4a3b63, opacity: 0.16 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+/* ---- matte "painted clay" materials ---- */
+const clay = (color, rough = 0.82) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0, envMapIntensity: 0.45 });
+const stemMat = clay(params.stemColour);
+const leafMat = clay(0xffffff, 0.78);
+const petalMat = clay(0xffffff, 0.74);
+const centreMat = clay(params.flowerCentreColour, 0.9);
+const potMat = clay(params.potColour, 0.9);
+const soilMat = clay(params.soilColour, 1);
+
+/* ---- clay pot (lathe) and soil ---- */
+const POT_PROFILE = [
+  [0, 0], [0.48, 0], [0.52, 0.015], [0.535, 0.05],
+  [0.68, 0.86], [0.70, 0.885], [0.76, 0.89], [0.785, 0.91],
+  [0.79, 1.10], [0.775, 1.125], [0.74, 1.13], [0.715, 1.115], [0.705, 1.08], [0.70, 1.0],
+];
+const SOIL_TOP = 1.035;
+const potGroup = new THREE.Group();
+{
+  const pot = new THREE.Mesh(new THREE.LatheGeometry(POT_PROFILE.map(([x, y]) => new THREE.Vector2(x, y)), 72), potMat);
+  pot.castShadow = pot.receiveShadow = true;
+  const soilPts = [[0.703, 1.0], [0.6, 1.02], [0.4, 1.03], [0.2, 1.034], [0, SOIL_TOP]];
+  const soil = new THREE.Mesh(new THREE.LatheGeometry(soilPts.map(([x, y]) => new THREE.Vector2(x, y)), 72), soilMat);
+  soil.receiveShadow = true;
+  potGroup.add(pot, soil);
+}
+scene.add(potGroup);
+const POT_BOX = new THREE.Box3(new THREE.Vector3(-0.79, 0, -0.79), new THREE.Vector3(0.79, 1.13, 0.79));
+
+const plantGroup = new THREE.Group();
+scene.add(plantGroup);
+
+/* ---- instanced geometry ---- */
+function makeTubeGeo(taper) {
+  const g = new THREE.CylinderGeometry(taper, 1, 1, 10, 1, true);
+  g.translate(0, 0.5, 0); // base at origin, grows along +Y
+  return g;
+}
+function makeLeafGeo() {
+  const g = new THREE.SphereGeometry(0.5, 14, 8);
+  g.scale(1, 1, 0.16); // flattened ellipsoid: length Y, width X, thin Z
+  g.translate(0, 0.5, 0);
+  return g;
+}
+function makePetalGeo(cup) {
+  const parts = [];
+  for (let k = 0; k < 5; k++) {
+    const g = new THREE.SphereGeometry(0.5, 12, 6);
+    g.scale(0.36, 0.06, 0.5);
+    g.translate(0, 0, 0.27);
+    g.rotateX(-cup * 0.95);
+    g.rotateY((k / 5) * Math.PI * 2);
+    g.translate(0, 0.03, 0);
+    parts.push(g);
+  }
+  const merged = mergeGeometries(parts);
+  parts.forEach(p => p.dispose());
+  return merged;
+}
+function makeCentreGeo() {
+  const g = new THREE.SphereGeometry(0.15, 12, 8);
+  g.scale(1, 0.7, 1);
+  g.translate(0, 0.06, 0);
+  return g;
+}
+
+const meshes = {
+  tubes:   { geo: makeTubeGeo(params.taperAlong), mat: stemMat, colored: false },
+  joints:  { geo: new THREE.SphereGeometry(1, 10, 7), mat: stemMat, colored: false },
+  leaves:  { geo: makeLeafGeo(), mat: leafMat, colored: true },
+  petals:  { geo: makePetalGeo(params.petalCup), mat: petalMat, colored: true },
+  centres: { geo: makeCentreGeo(), mat: centreMat, colored: false },
+};
+
+function ensureMesh(h, count) {
+  if (!h.mesh || h.capacity < count) {
+    if (h.mesh) { plantGroup.remove(h.mesh); h.mesh.dispose(); }
+    const cap = Math.max(32, Math.ceil(count * 1.25));
+    const m = new THREE.InstancedMesh(h.geo, h.mat, cap);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (h.colored) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.frustumCulled = false;
+    plantGroup.add(m);
+    h.mesh = m;
+    h.capacity = cap;
+  }
+  h.mesh.count = count;
+}
+function swapGeo(h, geo) {
+  h.geo.dispose();
+  h.geo = geo;
+  if (h.mesh) h.mesh.geometry = geo;
+}
+
+/* ---- skeleton overlay ---- */
+const skeleton = new THREE.Group();
+skeleton.visible = params.showSkeleton;
+const skLines = new THREE.LineSegments(new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0x3b2f55, transparent: true, opacity: 0.8, depthTest: false }));
+const skPoints = new THREE.Points(new THREE.BufferGeometry(),
+  new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true }));
+skLines.renderOrder = 10;
+skPoints.renderOrder = 11;
+skLines.frustumCulled = skPoints.frustumCulled = false;
+skeleton.add(skLines, skPoints);
+plantGroup.add(skeleton);
+const DEPTH_COLOURS = ['#ff4f7b', '#ff9a3c', '#f2c218', '#27c28a', '#3d9bff', '#7a4ff0', '#d65ce8'].map(c => new THREE.Color(c));
+
+/* =====================================================================
+   Building the plant
+   ===================================================================== */
+let activeRules = '';
+let sys = null;
+let parseErrors = [];
+let expanded = { str: '', done: 0, truncated: false };
+let plant = null;
+
+const seedInt = () => (Math.floor(Number(params.seed)) || 0) >>> 0;
+
+function setRules(text) {
+  activeRules = text;
+  const s = parseRules(text);
+  parseErrors = s.errors;
+  if (s.axiom) sys = s;
+  dirty('expand');
+}
+
+function doExpand() {
+  if (!sys) return;
+  expanded = expand(sys, Math.round(params.iterations), seedInt());
+}
+
+function buildPlant() {
+  const P = params;
+  const res = interpret(expanded.str, P, seedInt());
+  const { segs, leaves, flowers } = res;
+  const N = segs.length, L = leaves.length, F = flowers.length;
+
+  // growth schedule: draw order, but never before the parent segment is fully grown
+  const W = Math.max(1, P.growOverlap);
+  const segStart = new Float32Array(N);
+  let Tseg = 1;
+  for (let i = 0; i < N; i++) {
+    const pa = segs[i].parent;
+    let st = i;
+    if (pa >= 0 && segStart[pa] + W > st) st = segStart[pa] + W;
+    segStart[i] = st;
+    if (st + W > Tseg) Tseg = st + W;
+  }
+  const leafDur = Math.max(2 * W, Tseg * 0.035);
+  const flowerDur = Math.max(3 * W, Tseg * 0.06);
+  let T = Tseg;
+
+  const p0 = new Float32Array(N * 3), dir = new Float32Array(N * 3), qa = new Float32Array(N * 4);
+  const len = new Float32Array(N), r0 = new Float32Array(N), r1 = new Float32Array(N);
+  const parent = new Int32Array(N), tip = new Float32Array(N * 3);
+  const roots = [];
+  const bounds = new THREE.Box3();
+  bounds.expandByPoint(new THREE.Vector3());
+  for (let i = 0; i < N; i++) {
+    const s = segs[i];
+    s.p0.toArray(p0, i * 3); s.dir.toArray(dir, i * 3); s.q.toArray(qa, i * 4);
+    len[i] = s.len; r0[i] = s.r0; r1[i] = s.r1; parent[i] = s.parent;
+    if (s.parent < 0) roots.push(i);
+    bounds.expandByPoint(s.p1);
+  }
+
+  const lp = new Float32Array(L * 3), lq = new Float32Array(L * 4), lsv = new Float32Array(L);
+  const lStart = new Float32Array(L), lVar = new Float32Array(L * 3);
+  for (let i = 0; i < L; i++) {
+    const l = leaves[i];
+    l.p.toArray(lp, i * 3); l.q.toArray(lq, i * 4); lsv[i] = l.sv;
+    lVar.set(l.cv, i * 3);
+    lStart[i] = segStart[l.seg] + W;
+    T = Math.max(T, lStart[i] + leafDur);
+  }
+  const fp = new Float32Array(F * 3), fq = new Float32Array(F * 4), fsv = new Float32Array(F);
+  const fStart = new Float32Array(F), fVar = new Float32Array(F * 3);
+  for (let i = 0; i < F; i++) {
+    const f = flowers[i];
+    f.p.toArray(fp, i * 3); f.q.toArray(fq, i * 4); fsv[i] = f.sv;
+    fVar.set(f.cv, i * 3);
+    fStart[i] = segStart[f.seg] + W + leafDur * 0.3;
+    T = Math.max(T, fStart[i] + flowerDur);
+  }
+  const pad = Math.max(P.leafSize, P.flowerSize) * 0.8;
+  bounds.expandByVector(new THREE.Vector3(pad, pad, pad));
+
+  ensureMesh(meshes.tubes, N);
+  ensureMesh(meshes.joints, N + roots.length);
+  ensureMesh(meshes.leaves, L);
+  ensureMesh(meshes.petals, F);
+  ensureMesh(meshes.centres, F);
+
+  // skeleton buffers
+  const skLinePos = new Float32Array(Math.max(1, N) * 6);
+  const skPointPos = new Float32Array((N + 1) * 3);
+  const skPointCol = new Float32Array((N + 1) * 3);
+  DEPTH_COLOURS[0].toArray(skPointCol, 0);
+  for (let i = 0; i < N; i++) DEPTH_COLOURS[segs[i].depth % DEPTH_COLOURS.length].toArray(skPointCol, (i + 1) * 3);
+  skLines.geometry.dispose();
+  skPoints.geometry.dispose();
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.BufferAttribute(skLinePos, 3).setUsage(THREE.DynamicDrawUsage));
+  lg.setDrawRange(0, N * 2);
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(skPointPos, 3).setUsage(THREE.DynamicDrawUsage));
+  pg.setAttribute('color', new THREE.BufferAttribute(skPointCol, 3));
+  skLines.geometry = lg;
+  skPoints.geometry = pg;
+
+  plant = { N, L, F, W, T, leafDur, flowerDur, segStart, p0, dir, q: qa, len, r0, r1, parent, tip, roots,
+    lp, lq, lsv, lStart, lVar, fp, fq, fsv, fStart, fVar, bounds, skLinePos, skPointPos,
+    truncated: res.truncated, maxDepth: res.maxDepth };
+  updateStatus();
+}
+
+const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+
+function applyGrowth() {
+  if (!plant) return;
+  const P = params, pl = plant;
+  const t = P.grow * pl.T;
+  const tube = meshes.tubes.mesh.instanceMatrix.array;
+  const joint = meshes.joints.mesh.instanceMatrix.array;
+  const sk = P.showSkeleton;
+  const lpos = pl.skLinePos, ppos = pl.skPointPos;
+
+  for (let i = 0; i < pl.N; i++) {
+    const i3 = i * 3, i16 = i * 16;
+    const x = pl.p0[i3], y = pl.p0[i3 + 1], z = pl.p0[i3 + 2];
+    const s = (t - pl.segStart[i]) / pl.W;
+    let grown = 0;
+    if (s <= 0) {
+      tube.fill(0, i16, i16 + 16);
+      joint.fill(0, i16, i16 + 16);
+    } else {
+      grown = pl.len[i] * easeOutQuad(Math.min(1, s));
+      _q.fromArray(pl.q, i * 4);
+      _p.set(x, y, z);
+      _s.set(pl.r0[i], grown, pl.r0[i]);
+      _m.compose(_p, _q, _s).toArray(tube, i16);
+      _p.set(x + pl.dir[i3] * grown, y + pl.dir[i3 + 1] * grown, z + pl.dir[i3 + 2] * grown);
+      _s.setScalar(pl.r1[i]);
+      _m.compose(_p, _q, _s).toArray(joint, i16);
+    }
+    if (sk) {
+      // current tip; a segment that has not started sits on its parent's current tip
+      let tx, ty, tz;
+      const pa = pl.parent[i];
+      if (s <= 0 && pa >= 0) { tx = pl.tip[pa * 3]; ty = pl.tip[pa * 3 + 1]; tz = pl.tip[pa * 3 + 2]; }
+      else { tx = x + pl.dir[i3] * grown; ty = y + pl.dir[i3 + 1] * grown; tz = z + pl.dir[i3 + 2] * grown; }
+      pl.tip[i3] = tx; pl.tip[i3 + 1] = ty; pl.tip[i3 + 2] = tz;
+      const o = i * 6;
+      if (s <= 0) { lpos[o] = tx; lpos[o + 1] = ty; lpos[o + 2] = tz; }
+      else { lpos[o] = x; lpos[o + 1] = y; lpos[o + 2] = z; }
+      lpos[o + 3] = tx; lpos[o + 4] = ty; lpos[o + 5] = tz;
+      const pi = (i + 1) * 3;
+      ppos[pi] = tx; ppos[pi + 1] = ty; ppos[pi + 2] = tz;
+    }
+  }
+  // rounded caps at the base of root segments
+  for (let k = 0; k < pl.roots.length; k++) {
+    const i = pl.roots[k], j16 = (pl.N + k) * 16;
+    if (t <= pl.segStart[i]) { joint.fill(0, j16, j16 + 16); continue; }
+    _p.fromArray(pl.p0, i * 3); _q.fromArray(pl.q, i * 4); _s.setScalar(pl.r0[i]);
+    _m.compose(_p, _q, _s).toArray(joint, j16);
+  }
+  meshes.tubes.mesh.instanceMatrix.needsUpdate = true;
+  meshes.joints.mesh.instanceMatrix.needsUpdate = true;
+
+  // leaves pop in after their segment
+  const la = meshes.leaves.mesh.instanceMatrix.array;
+  for (let i = 0; i < pl.L; i++) {
+    const s = (t - pl.lStart[i]) / pl.leafDur, i16 = i * 16;
+    if (s <= 0) { la.fill(0, i16, i16 + 16); continue; }
+    const e = easeOutBack(Math.min(1, s));
+    const size = P.leafSize * Math.max(0.05, 1 + pl.lsv[i] * P.sizeVariation) * e;
+    _p.fromArray(pl.lp, i * 3); _q.fromArray(pl.lq, i * 4);
+    _s.set(size * P.leafWidth, size, size);
+    _m.compose(_p, _q, _s).toArray(la, i16);
+  }
+  meshes.leaves.mesh.instanceMatrix.needsUpdate = true;
+
+  // flowers open last
+  const pa = meshes.petals.mesh.instanceMatrix.array, ca = meshes.centres.mesh.instanceMatrix.array;
+  for (let i = 0; i < pl.F; i++) {
+    const s = (t - pl.fStart[i]) / pl.flowerDur, i16 = i * 16;
+    if (s <= 0) { pa.fill(0, i16, i16 + 16); ca.fill(0, i16, i16 + 16); continue; }
+    const e = easeOutBack(Math.min(1, s));
+    const size = P.flowerSize * Math.max(0.05, 1 + pl.fsv[i] * P.sizeVariation) * e;
+    _p.fromArray(pl.fp, i * 3); _q.fromArray(pl.fq, i * 4); _s.setScalar(size);
+    _m.compose(_p, _q, _s);
+    _m.toArray(pa, i16);
+    _m.toArray(ca, i16);
+  }
+  meshes.petals.mesh.instanceMatrix.needsUpdate = true;
+  meshes.centres.mesh.instanceMatrix.needsUpdate = true;
+
+  if (sk) {
+    skLines.geometry.attributes.position.needsUpdate = true;
+    skPoints.geometry.attributes.position.needsUpdate = true;
+  }
+}
+
+function paintInstances(h, vars, n, hex) {
+  if (!h.mesh || !n) return;
+  const hsl = {};
+  new THREE.Color(hex).getHSL(hsl, THREE.SRGBColorSpace);
+  const v = params.colourVariation, arr = h.mesh.instanceColor.array, c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const vh = vars[i * 3], vs = vars[i * 3 + 1], vl = vars[i * 3 + 2];
+    c.setHSL(fract(hsl.h + vh * 0.05 * v), clamp01(hsl.s * (1 + vs * 0.3 * v)), clamp01(hsl.l + vl * 0.13 * v), THREE.SRGBColorSpace);
+    c.toArray(arr, i * 3);
+  }
+  h.mesh.instanceColor.needsUpdate = true;
+}
+
+function applyColours() {
+  scene.background.set(params.background);
+  document.body.style.background = params.background;
+  stemMat.color.set(params.stemColour);
+  centreMat.color.set(params.flowerCentreColour);
+  potMat.color.set(params.potColour);
+  soilMat.color.set(params.soilColour);
+  if (!plant) return;
+  paintInstances(meshes.leaves, plant.lVar, plant.L, params.leafColour);
+  paintInstances(meshes.petals, plant.fVar, plant.F, params.flowerColour);
+}
+
+function applyPot() {
+  potGroup.scale.setScalar(params.potSize);
+  plantGroup.position.y = (SOIL_TOP - 0.004) * params.potSize;
+}
+
+function worldBounds() {
+  const b = POT_BOX.clone();
+  b.min.multiplyScalar(params.potSize);
+  b.max.multiplyScalar(params.potSize);
+  if (plant) b.union(plant.bounds.clone().translate(plantGroup.position));
+  return b;
+}
+
+function fitShadow() {
+  const sph = worldBounds().getBoundingSphere(new THREE.Sphere());
+  const r = Math.max(0.8, sph.radius);
+  key.target.position.copy(sph.center);
+  key.position.copy(sph.center).addScaledVector(KEY_DIR, r * 3);
+  const cam = key.shadow.camera;
+  cam.left = -r * 1.15; cam.right = r * 1.15; cam.top = r * 1.15; cam.bottom = -r * 1.15;
+  cam.near = r * 0.5; cam.far = r * 6;
+  cam.updateProjectionMatrix();
+}
+
+function frameCamera(keepDirection) {
+  const sph = worldBounds().getBoundingSphere(new THREE.Sphere());
+  const vfov = THREE.MathUtils.degToRad(camera.fov);
+  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
+  const dist = sph.radius / Math.sin(Math.min(vfov, hfov) / 2) * 0.98;
+  const dir = keepDirection
+    ? camera.position.clone().sub(controls.target).normalize()
+    : new THREE.Vector3(0.42, 0.3, 1).normalize();
+  controls.target.copy(sph.center);
+  camera.position.copy(sph.center).addScaledVector(dir, dist);
+  camera.near = Math.max(0.01, dist / 200);
+  camera.far = dist * 20;
+  camera.updateProjectionMatrix();
+  controls.update();
+}
+
+/* =====================================================================
+   Dirty flags — everything is processed once per frame, so sliders
+   update live without rebuilding more than needed
+   ===================================================================== */
+const need = { expand: false, build: false, growth: false, colours: false, tube: false, petal: false, pot: false, frame: false, frameKeep: false };
+function dirty(kind) { need[kind] = true; }
+
+function processDirty() {
+  try {
+    if (need.pot) { applyPot(); need.pot = false; need.shadow = true; }
+    if (need.tube) { swapGeo(meshes.tubes, makeTubeGeo(params.taperAlong)); need.tube = false; }
+    if (need.petal) { swapGeo(meshes.petals, makePetalGeo(params.petalCup)); need.petal = false; }
+    if (need.expand) { doExpand(); need.expand = false; need.build = true; }
+    if (need.build) { buildPlant(); need.build = false; need.growth = true; need.colours = true; need.shadow = true; }
+    if (need.growth) { applyGrowth(); need.growth = false; }
+    if (need.colours) { applyColours(); need.colours = false; }
+    if (need.shadow) { fitShadow(); need.shadow = false; }
+    if (need.frame) { frameCamera(need.frameKeep); need.frame = false; need.frameKeep = false; }
+  } catch (err) {
+    console.error(err);
+    showError(err.message || String(err));
+    for (const k in need) need[k] = false;
+  }
+}
+
+/* =====================================================================
+   UI: left panel (rules, paste box, status) and lil-gui sliders
+   ===================================================================== */
+const rulesEl = document.getElementById('rules');
+const pasteEl = document.getElementById('paste');
+const statusEl = document.getElementById('status');
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+}
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+let runtimeError = '';
+function showError(msg) { runtimeError = msg; updateStatus(); }
+
+function updateStatus() {
+  const fmt = n => n.toLocaleString('en-US');
+  let html = '';
+  if (plant) {
+    html += `${fmt(expanded.str.length)} symbols · ${fmt(plant.N)} segments · ${fmt(plant.L)} leaves · ${fmt(plant.F)} flowers · ${plant.maxDepth + 1} branch levels`;
+    if (!plant.N) html += `<span class="warn">No F symbols to draw — the plant is empty.</span>`;
+  }
+  if (expanded.truncated) html += `<span class="warn">Grammar grows too fast: stopped after ${expanded.done} of ${Math.round(params.iterations)} iterations.</span>`;
+  if (plant && plant.truncated) html += `<span class="warn">Segment limit reached (${fmt(MAX_SEGS)}); the rest is not drawn.</span>`;
+  for (const e of parseErrors) html += `<span class="err">${esc(e)}</span>`;
+  if (runtimeError) html += `<span class="err">${esc(runtimeError)}</span>`;
+  statusEl.innerHTML = html;
+}
+
+function regenerateFromBox() {
+  runtimeError = '';
+  setRules(rulesEl.value);
+  actions.frame();
+  if (!parseErrors.length) toast('Re-generated');
+}
+document.getElementById('regen').addEventListener('click', regenerateFromBox);
+document.getElementById('resetRules').addEventListener('click', () => {
+  rulesEl.value = PRESETS[params.preset].rules;
+  regenerateFromBox();
+});
+rulesEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); regenerateFromBox(); }
+});
+
+function settingsObject() {
+  const o = { seed: params.seed, preset: params.preset, rules: activeRules };
+  for (const k of Object.keys(params)) if (!(k in o)) o[k] = params[k];
+  return o;
+}
+async function copySettings() {
+  const json = JSON.stringify(settingsObject(), null, 2);
+  pasteEl.value = json;
+  let ok = false;
+  try { await navigator.clipboard.writeText(json); ok = true; } catch (_) { /* fall back below */ }
+  if (!ok) {
+    pasteEl.parentElement.open = true;
+    pasteEl.select();
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+  }
+  toast(ok ? 'Settings copied to the clipboard' : 'Copy blocked — the JSON is in the Paste settings box');
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+function applySettings(obj) {
+  if (!obj || typeof obj !== 'object') throw new Error('Settings must be a JSON object.');
+  for (const k of Object.keys(params)) {
+    if (!(k in obj)) continue;
+    const v = obj[k], cur = params[k];
+    if (typeof cur === 'number' && typeof v === 'number' && Number.isFinite(v)) {
+      const r = RANGES[k];
+      params[k] = r ? clamp(v, r[0], r[1]) : Math.floor(v);
+    } else if (typeof cur === 'string' && typeof v === 'string') {
+      if (k === 'preset' && !PRESETS[v]) continue;
+      if (k !== 'preset' && !HEX.test(v)) continue;
+      params[k] = v;
+    } else if (typeof cur === 'boolean' && typeof v === 'boolean') {
+      params[k] = v;
+    }
+  }
+  if (typeof obj.rules === 'string' && obj.rules.trim()) rulesEl.value = obj.rules;
+  else rulesEl.value = PRESETS[params.preset].rules;
+  afterBulkChange();
+  setRules(rulesEl.value);
+  dirty('frame');
+}
+document.getElementById('apply').addEventListener('click', () => {
+  try {
+    runtimeError = '';
+    applySettings(JSON.parse(pasteEl.value));
+    toast('Settings applied');
+  } catch (err) {
+    showError('Could not apply settings: ' + err.message);
+  }
+});
+
+function loadPreset(name) {
+  const pr = PRESETS[name];
+  if (!pr) return;
+  const keep = { seed: params.seed, showSkeleton: params.showSkeleton, turntable: params.turntable, potSize: params.potSize, potColour: params.potColour, soilColour: params.soilColour };
+  Object.assign(params, BASE, pr.values, keep, { preset: name, grow: 1 });
+  rulesEl.value = pr.rules;
+  afterBulkChange();
+  setRules(pr.rules);
+  dirty('frame');
+}
+
+function afterBulkChange() {
+  stopPlay();
+  gui.controllersRecursive().forEach(c => c.updateDisplay());
+  skeleton.visible = params.showSkeleton;
+  controls.autoRotate = params.turntable;
+  ['tube', 'petal', 'pot', 'expand', 'colours'].forEach(dirty);
+}
+
+/* ---- play / pause ---- */
+let playing = false;
+let playhead = 1;
+let playCtrl, growCtrl;
+function setPlayLabel() { playCtrl.name(playing ? '❚❚  Pause' : '▶  Play'); }
+function stopPlay() { if (playing) { playing = false; setPlayLabel(); } }
+const actions = {
+  randomSeed() {
+    params.seed = Math.floor(Math.random() * 1000000);
+    gui.controllersRecursive().forEach(c => { if (c.property === 'seed') c.updateDisplay(); });
+    dirty('expand');
+  },
+  play() {
+    if (playing) { stopPlay(); return; }
+    if (params.grow >= 0.999) params.grow = 0;
+    playhead = params.grow;
+    playing = true;
+    setPlayLabel();
+  },
+  copySettings,
+  frame() { need.frameKeep = true; dirty('frame'); },
+};
+
+/* ---- lil-gui ---- */
+const gui = new GUI({ title: 'Plant controls', width: 312 });
+function num(folder, key, label, kind) {
+  const [min, max, step] = RANGES[key];
+  return folder.add(params, key, min, max, step).name(label).onChange(() => dirty(kind));
+}
+function col(folder, key, label) {
+  return folder.addColor(params, key).name(label).onChange(() => dirty('colours'));
+}
+
+gui.add(params, 'preset', Object.keys(PRESETS)).name('Preset').onChange(loadPreset);
+gui.add(params, 'seed').name('Seed').step(1).onChange(() => dirty('expand'));
+gui.add(actions, 'randomSeed').name('🎲  Random seed');
+gui.add(params, 'showSkeleton').name('Show skeleton').onChange(v => { skeleton.visible = v; dirty('growth'); });
+gui.add(actions, 'copySettings').name('📋  Copy settings');
+
+const fGrow = gui.addFolder('Growth');
+num(fGrow, 'iterations', 'Iterations (detail)', 'expand').onChange(() => { dirty('expand'); actions.frame(); });
+growCtrl = fGrow.add(params, 'grow', ...RANGES.grow).name('Grow (seed → mature)')
+  .onChange(() => { stopPlay(); dirty('growth'); });
+playCtrl = fGrow.add(actions, 'play').name('▶  Play');
+num(fGrow, 'playSeconds', 'Play time (seconds)', 'growth');
+num(fGrow, 'growOverlap', 'Growth overlap (segments)', 'build');
+
+const fBr = gui.addFolder('Branches');
+num(fBr, 'angle', 'Branch angle (+ − & ^)', 'build');
+num(fBr, 'twist', 'Twist angle (\\ /)', 'build');
+num(fBr, 'angleRandom', 'Angle randomness', 'build');
+num(fBr, 'segLength', 'Segment length', 'build');
+num(fBr, 'lengthShrink', 'Length shrink per level', 'build');
+num(fBr, 'lengthRandom', 'Length randomness', 'build');
+num(fBr, 'baseThickness', 'Base thickness', 'build');
+num(fBr, 'thicknessTaper', 'Thickness taper per level', 'build');
+fBr.add(params, 'taperAlong', ...RANGES.taperAlong).name('Taper along a branch')
+  .onChange(() => { dirty('tube'); dirty('build'); });
+num(fBr, 'droop', 'Droop (− bends up)', 'build');
+
+const fLeaf = gui.addFolder('Leaves');
+num(fLeaf, 'leafSize', 'Leaf size', 'growth');
+num(fLeaf, 'leafWidth', 'Leaf width', 'growth');
+num(fLeaf, 'leafDensity', 'Leaf density', 'build');
+num(fLeaf, 'leavesPerNode', 'Leaves per node', 'build');
+num(fLeaf, 'leafTilt', 'Leaf tilt from stem (°)', 'build');
+num(fLeaf, 'leafRoll', 'Leaf twist randomness', 'build');
+num(fLeaf, 'leafLevel', 'Leaves from level (0 = trunk)', 'build');
+num(fLeaf, 'sizeVariation', 'Leaf & flower size variation', 'growth');
+
+const fFl = gui.addFolder('Flowers');
+num(fFl, 'flowerSize', 'Flower size', 'growth');
+num(fFl, 'flowerAmount', 'Share of tips with a flower', 'build');
+fFl.add(params, 'petalCup', ...RANGES.petalCup).name('Petal cup').onChange(() => dirty('petal'));
+num(fFl, 'flowerUpturn', 'Turn flowers upward', 'build');
+
+const fCol = gui.addFolder('Colours');
+col(fCol, 'stemColour', 'Stem');
+col(fCol, 'leafColour', 'Leaves');
+col(fCol, 'flowerColour', 'Petals');
+col(fCol, 'flowerCentreColour', 'Flower centre');
+num(fCol, 'colourVariation', 'Colour variation', 'colours');
+
+const fScene = gui.addFolder('Pot & scene');
+col(fScene, 'background', 'Background');
+col(fScene, 'potColour', 'Pot');
+col(fScene, 'soilColour', 'Soil');
+num(fScene, 'potSize', 'Pot size', 'pot');
+fScene.add(params, 'turntable').name('Turntable spin').onChange(v => { controls.autoRotate = v; });
+fScene.add(actions, 'frame').name('Frame plant');
+fCol.close();
+fScene.close();
+
+/* =====================================================================
+   Main loop
+   ===================================================================== */
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+window.addEventListener('error', e => showError(e.message));
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(0.05, clock.getDelta());
+  if (playing) {
+    playhead = Math.min(1, playhead + dt / params.playSeconds);
+    params.grow = playhead >= 1 ? 1 : Math.round(playhead * 10000) / 10000;
+    growCtrl.updateDisplay();
+    dirty('growth');
+    if (params.grow >= 1) stopPlay();
+  }
+  processDirty();
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+loadPreset(params.preset);
+processDirty();
+</script>
+</body>
+</html>

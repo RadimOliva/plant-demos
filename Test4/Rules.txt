@@ -1,0 +1,18 @@
+Build one self-contained file, index.html, that runs by double-clicking it in Chrome. No build step, no npm, no other files.
+Load libraries only from the CDN URLs and exact versions given below.
+
+Requirements
+- Seeded randomness (e.g. a mulberry32 generator) with a visible Seed number field and a Random seed button. The same seed must always produce the same plant.
+- Every number that affects the look gets a slider in a small control panel (lil-gui), grouped and labelled in plain words.
+- A Copy settings button that copies the seed and all slider values as JSON, and a box to paste settings back in.
+- A Show skeleton toggle that draws the underlying structure (branch lines, points) on top of the plant.
+- A Grow slider from 0 to 1 that shows the plant from seed to mature, plus a Play button that animates it.
+- Mousetouch drag to orbit, wheel to zoom. Soft studio lighting, a plain pastel background, a simple clay pot.
+- Style stylized, soft, matte, like painted clay. Solid shapes, no textures, no image files.
+
+Process first reply with a 5–8 bullet plan of how you will implement the technique, then build it.
+Done when the page opens with no console errors, shows a plant on load, and every slider changes the plant live.
+
+For three.js demos use this import map
+script type=importmap{imports{threehttpscdn.jsdelivr.netnpmthree@0.160.0buildthree.module.js,threeaddonshttpscdn.jsdelivr.netnpmthree@0.160.0examplesjsm}}script
+OrbitControls threeaddonscontrolsOrbitControls.js. lil-gui threeaddonslibslil-gui.module.min.js

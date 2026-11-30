@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plant Lab</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font: 13px/1.4 system-ui, sans-serif; }
+  canvas { display: block; }
+  #fps { position: fixed; left: 12px; bottom: 10px; color: #fff; mix-blend-mode: difference; opacity: .7; pointer-events: none; }
+  #rate { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-radius: 10px; background: rgba(22,24,26,.82); color: #ddd; border: 2px solid transparent; z-index: 5; }
+  #rate.keep { border-color: #5fd08a; } #rate.kill { border-color: #d0605f; }
+  #rate button { background: #2a2d30; color: #ddd; border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer; font: inherit; }
+  #rate button:hover { background: #3a3e42; }
+  #rate.keep #rate-keep { background: #2f8f58; } #rate.kill #rate-kill { background: #9a3d3c; }
+  #rate-label { min-width: 210px; text-align: center; }
+  #rate label { display: flex; gap: 4px; align-items: center; opacity: .75; white-space: nowrap; }
+  #benchmark { position: fixed; inset: 0; display: none; z-index: 3000; background: rgba(12,14,16,.9); color: #e8e8e8; padding: 18px; overflow: auto; }
+  #benchmark pre { font: 15px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; margin: 0 0 14px; }
+  #benchmark button { background: #2a2d30; color: #ddd; border: 0; border-radius: 6px; padding: 10px 16px; margin-right: 8px; font: inherit; }
+  #sheet { position: fixed; inset: 0; display: none; flex-direction: column; background: #16181a; color: #ddd; z-index: 2000; }
+  #sheet header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #2a2d30; }
+  #sheet-stat { flex: 1; }
+  #sheet button { background: #2a2d30; color: #ddd; border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer; font: inherit; }
+  #sheet button:hover { background: #3a3e42; }
+  #sheet-grid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(5, 1fr); grid-auto-rows: max-content; align-content: start; gap: 6px; padding: 8px; }
+  .cell { position: relative; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: #000; }
+  .cell canvas { display: block; width: 100%; height: auto; cursor: pointer; }
+  .cell.keep { border-color: #5fd08a; }
+  .cell.kill { border-color: #d0605f; opacity: .45; }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; align-items: center; padding: 4px 6px; background: linear-gradient(transparent, rgba(0,0,0,.6)); }
+  .bar span { flex: 1; color: #fff; }
+  .bar button { padding: 2px 8px !important; }
+  .cell.keep .k { background: #2f8f58 !important; }
+  .cell.kill .x { background: #9a3d3c !important; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="fps"></div>
+<div id="rate">
+  <button id="rate-prev" title="Previous seed (Left arrow)">&#8592;</button>
+  <button id="rate-kill" title="Kill (X)">Kill</button>
+  <div id="rate-label"></div>
+  <button id="rate-keep" title="Keep (K)">Keep</button>
+  <button id="rate-next" title="Next seed (Right arrow)">&#8594;</button>
+  <label title="Go to the next seed after rating"><input type="checkbox" id="rate-auto" checked>Auto-next</label>
+</div>
+<div id="benchmark"><pre id="benchmark-body"></pre><button id="benchmark-copy">Copy results</button><button id="benchmark-close">Close</button></div>
+<div id="sheet">
+  <header>
+    <div id="sheet-stat"></div>
+    <button id="sheet-prev">Previous 25</button>
+    <button id="sheet-next">Next 25</button>
+    <button id="sheet-stages">Toggle growth stages</button>
+    <button id="sheet-sil">Toggle silhouettes</button>
+    <button id="sheet-copy">Copy ratings</button>
+    <button id="sheet-close">Close</button>
+  </header>
+  <div id="sheet-grid"></div>
+</div>
+<script type="module">
+  import { startBench } from './bench.js';
+  import * as hero from './exp-hero.js';
+  import * as plans from './exp-plans.js';
+  // Register new experiments here; pick one with ?exp=<id>. The first is the default.
+  import * as species from './exp-species.js';
+  startBench({ [species.id]: species, [plans.id]: plans, [hero.id]: hero });
+</script>
+</body>
+</html>

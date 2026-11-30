@@ -1,0 +1,916 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plant Biomorphs</title>
+<style>
+  :root { --bg:#f6e9e1; --ink:#3b3346; --muted:#857a8f; --panel:#fffaf6; --line:#e6d7cf; --accent:#d8587e; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif; overflow:hidden; }
+  #app { display:grid; grid-template-columns:1fr 300px; grid-template-rows:1fr 118px; height:100vh; }
+  #stage { position:relative; grid-column:1; grid-row:1; min-width:0; min-height:0; }
+  #c { display:block; width:100%; height:100%; touch-action:none; cursor:pointer; }
+  #cells { position:absolute; inset:0; pointer-events:none; }
+  .cell { position:absolute; border-radius:10px; border:2px solid transparent; transition:border-color .12s; }
+  .cell.hover { border-color:rgba(59,51,70,.25); }
+  .cell.inspect { border-color:rgba(59,51,70,.55); border-style:dashed; }
+  .cell.picked { border-color:var(--accent); border-style:solid; box-shadow:0 0 0 3px rgba(216,88,126,.18) inset; }
+  .cell .num { position:absolute; left:8px; top:6px; font-size:11px; color:var(--muted); font-weight:600; }
+  .cell .star { position:absolute; right:8px; top:4px; font-size:15px; color:#e0a419; text-shadow:0 1px 0 #fff; }
+  .cell .tag { position:absolute; left:50%; bottom:6px; transform:translateX(-50%); font-size:11px;
+    background:var(--accent); color:#fff; padding:1px 7px; border-radius:9px; display:none; }
+  .cell.picked .tag { display:block; }
+  #genInfo { position:absolute; left:12px; top:-2px; transform:translateY(-100%); }
+  #hint { position:absolute; left:50%; transform:translateX(-50%); bottom:8px; font-size:11.5px; color:var(--muted);
+    background:rgba(255,250,246,.82); padding:4px 10px; border-radius:12px; pointer-events:none; white-space:nowrap; }
+  #side { grid-column:2; grid-row:1; overflow-y:auto; background:var(--panel); border-left:1px solid var(--line); }
+  #side section { padding:10px 12px; border-bottom:1px solid var(--line); }
+  #side h2 { font-size:13px; margin:0 0 6px; display:flex; justify-content:space-between; align-items:baseline; }
+  #side h2 small { font-weight:500; color:var(--muted); font-size:11px; }
+  .gene { display:grid; grid-template-columns:96px 1fr 44px; gap:6px; align-items:center; margin:2px 0; font-size:11.5px; }
+  .gene .bar { height:7px; background:#efe3dc; border-radius:4px; overflow:hidden; }
+  .gene .bar i { display:block; height:100%; background:#b9a3c9; border-radius:4px; }
+  .gene .val { font-variant-numeric:tabular-nums; text-align:right; }
+  .gene .lbl small { color:var(--muted); }
+  #gTraits { font-size:11.5px; min-height:16px; margin-bottom:4px; color:#a97a00; }
+  .row { display:flex; gap:6px; margin-top:6px; }
+  .row input { flex:1; min-width:0; font:11px ui-monospace,Consolas,monospace; padding:4px 6px; border:1px solid var(--line);
+    border-radius:6px; background:#fff; color:var(--ink); }
+  button { font:inherit; font-size:12px; padding:4px 10px; border:1px solid #d9c6bd; border-radius:6px; background:#fff;
+    color:var(--ink); cursor:pointer; }
+  button:hover { background:#fbefe8; }
+  label.cap { display:block; font-size:11px; color:var(--muted); margin-top:8px; }
+  textarea { width:100%; height:64px; font:10.5px ui-monospace,Consolas,monospace; border:1px solid var(--line); border-radius:6px;
+    padding:4px 6px; resize:vertical; background:#fff; color:var(--ink); }
+  .msg { font-size:11px; color:var(--muted); min-height:14px; margin-top:3px; }
+  #guiHost .lil-gui.root { width:100%; }
+  #guiHost .lil-gui { --background-color:#fffaf6; --widget-color:#efe3dc; --hover-color:#e6d6ce;
+    --focus-color:#ddcbc2; --text-color:#3b3346; --title-background-color:#f1e4dc; --title-text-color:#3b3346;
+    --number-color:#8a4f78; --string-color:#6c7f3a; --font-size:11.5px; --input-font-size:11.5px; }
+  #strip { grid-column:1 / span 2; grid-row:2; background:var(--panel); border-top:1px solid var(--line);
+    display:flex; align-items:center; overflow-x:auto; padding:8px 10px; gap:6px; }
+  .tile { flex:0 0 auto; height:96px; min-width:84px; border:2px solid var(--line); border-radius:10px; background:#fff;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; cursor:pointer; padding:2px 4px; position:relative; }
+  .tile:hover { border-color:#cdb5aa; }
+  .tile.current { border-color:var(--accent); }
+  .tile.future { opacity:.45; }
+  .tile .imgs { display:flex; align-items:center; gap:1px; }
+  .tile img { width:64px; height:64px; display:block; border-radius:6px; }
+  .tile.cross img { width:52px; height:52px; }
+  .tile .x { font-size:13px; color:var(--muted); }
+  .tile .lab { font-size:11px; color:var(--muted); margin-top:2px; }
+  .tile .star { position:absolute; right:5px; top:2px; color:#e0a419; font-size:13px; }
+  .tile.start { font-size:12px; color:var(--ink); text-align:center; }
+  .arrow { color:#cdb5aa; flex:0 0 auto; }
+  #toast { position:fixed; left:50%; top:14px; transform:translateX(-50%); background:#3b3346; color:#fff; padding:6px 14px;
+    border-radius:16px; font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:10; }
+  #toast.on { opacity:.92; }
+  @media (max-width:760px) {
+    #app { grid-template-columns:1fr; grid-template-rows:60vh 108px auto; height:auto; }
+    html,body { overflow:auto; }
+    #side { grid-column:1; grid-row:3; border-left:0; }
+    #strip { grid-column:1; grid-row:2; }
+    #hint { white-space:normal; width:92%; text-align:center; }
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="cells"></div>
+    <div id="hint">Click: breed from plant · Shift‑click two: cross · Right‑click / long‑press: inspect genome · Drag: orbit · Wheel: zoom</div>
+  </div>
+  <aside id="side">
+    <section id="genomePanel">
+      <h2>Genome <small id="gTitle"></small></h2>
+      <div id="gTraits"></div>
+      <div id="gRows"></div>
+      <label class="cap">Seed code (this plant)</label>
+      <div class="row"><input id="codeOut" readonly><button id="copyCode">Copy</button></div>
+      <div class="row"><input id="codeIn" placeholder="Paste a seed code…"><button id="loadCode">Load</button></div>
+      <div class="msg" id="codeMsg">Load puts the plant into the inspected cell.</div>
+    </section>
+    <div id="guiHost"></div>
+    <section>
+      <label class="cap" style="margin-top:0">Paste settings JSON</label>
+      <textarea id="settingsIn" placeholder='Use “Copy settings”, then paste here to restore…'></textarea>
+      <div class="row"><button id="applySettings">Apply settings</button></div>
+      <div class="msg" id="setMsg"></div>
+    </section>
+  </aside>
+  <div id="strip"></div>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+
+// ------------------------------------------------------------------ utilities
+const DEG = Math.PI / 180, TAU = Math.PI * 2;
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = v => Math.min(1, Math.max(0, v));
+const Q = 46655;                       // "zzz" in base 36 -> 3 chars per gene
+const quant = v => Math.round(clamp01(v) * Q) / Q;
+const UP = new THREE.Vector3(0, 1, 0), XAX = new THREE.Vector3(1, 0, 0);
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function hashStr(s) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15;
+  return h >>> 0;
+}
+function gauss(rng) { return Math.sqrt(-2 * Math.log(rng() + 1e-9)) * Math.cos(TAU * rng()); }
+function hsl(h, s, l) { return new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l); }
+function hueMix(a, b, t) { let d = ((b - a + 1.5) % 1) - 0.5; return a + d * t; }
+
+// ------------------------------------------------------------------ genome
+const GENES = [
+  { key: 'angle',     label: 'Branch angle' },
+  { key: 'count',     label: 'Branch count' },
+  { key: 'length',    label: 'Length' },
+  { key: 'shrink',    label: 'Length shrink' },
+  { key: 'depth',     label: 'Depth' },
+  { key: 'curve',     label: 'Curvature' },
+  { key: 'leafSize',  label: 'Leaf size' },
+  { key: 'leafShape', label: 'Leaf shape' },
+  { key: 'petals',    label: 'Petal count' },
+  { key: 'hue1',      label: 'Petal colour hue' },
+  { key: 'hue2',      label: 'Colour 2 hue' },
+  { key: 'glow',      label: 'Glow chance' },
+];
+const TRAITS = [
+  { id: 'twoTone',    letter: 'T', name: 'Two-tone petals' },
+  { id: 'glow',       letter: 'G', name: 'Glowing petals' },
+  { id: 'double',     letter: 'D', name: 'Double flowers' },
+  { id: 'spiral',     letter: 'S', name: 'Spiral growth' },
+  { id: 'variegated', letter: 'V', name: 'Striped leaves' },
+];
+const traitName = id => (TRAITS.find(t => t.id === id) || {}).name || id;
+
+function encode(gm) {
+  let s = 'PB1-' + gm.g.map(v => Math.round(clamp01(v) * Q).toString(36).padStart(3, '0')).join('');
+  const tl = TRAITS.filter(t => gm.t.includes(t.id)).map(t => t.letter).join('');
+  if (tl) s += '-' + tl;
+  return s;
+}
+function decode(code) {
+  const m = /^PB1-([0-9a-z]{36})(?:-([TGDSV]*))?$/i.exec(String(code).trim());
+  if (!m) return null;
+  const body = m[1].toLowerCase(), g = [];
+  for (let i = 0; i < 12; i++) {
+    const v = parseInt(body.substr(i * 3, 3), 36);
+    if (!(v >= 0 && v <= Q)) return null;
+    g.push(v / Q);
+  }
+  const t = [];
+  for (const l of (m[2] || '').toUpperCase()) {
+    const tr = TRAITS.find(x => x.letter === l);
+    if (tr && !t.includes(tr.id)) t.push(tr.id);
+  }
+  return { g, t };
+}
+
+function phenotype(g) {
+  const P = {
+    angle: lerp(12, 68, g[0]) * DEG,
+    count: 2 + Math.min(3, Math.floor(g[1] * 4)),
+    len: lerp(0.5, 1.25, g[2]),
+    shrink: lerp(0.55, 0.88, g[3]),
+    depthGene: 2 + Math.min(4, Math.floor(g[4] * 5)),
+    curve: lerp(-1, 1, g[5]),
+    leafSize: g[6] * 0.42,
+    leafWidth: lerp(0.9, 0.16, g[7]),
+    petals: 3 + Math.min(6, Math.floor(g[8] * 7)),
+    hue1: g[9], hue2: g[10], glow: g[11],
+  };
+  let d = P.depthGene;
+  while (d > 2 && Math.pow(P.count, d - 1) > 130) d--;   // keep tip count sane
+  P.depth = d;
+  return P;
+}
+
+function describeGene(i, g, P) {
+  switch (i) {
+    case 0: return Math.round(P.angle / DEG) + '°';
+    case 1: return P.count + ' / fork';
+    case 2: return P.len.toFixed(2);
+    case 3: return '×' + P.shrink.toFixed(2);
+    case 4: return P.depth + (P.depth < P.depthGene ? ' (cap)' : '') + ' lvls';
+    case 5: return (P.curve >= 0 ? '+' : '') + P.curve.toFixed(2);
+    case 6: return P.leafSize < 0.02 ? 'none' : P.leafSize.toFixed(2);
+    case 7: return P.leafWidth > 0.6 ? 'round' : P.leafWidth > 0.35 ? 'oval' : 'slender';
+    case 8: return P.petals + ' petals';
+    case 9: case 10: return '';
+    case 11: return Math.round(P.glow * P.glow * 60) + '%';
+  }
+  return '';
+}
+
+// ------------------------------------------------------------------ params
+const params = {
+  seed: 1234,
+  mutationStrength: 0.08, bigJumpChance: 0.04, rareTraitChance: 0.015,
+  stemThickness: 1, leavesPerBranch: 2, flowerSize: 1,
+  animateGrowth: true, growthTime: 2.5, showSkeleton: false, spinSpeed: 0.3,
+  glowStrength: 0.9, backgroundHue: 0.06, potHue: 0.05, keyLight: 2.4, fillLight: 0.9,
+};
+
+// ------------------------------------------------------------------ renderer / scene
+const canvas = document.getElementById('c');
+const stage = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+camera.position.set(0, 1.55, 6.3);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 0.85, 0);
+controls.enablePan = false;
+controls.enableDamping = true;
+controls.minDistance = 2.5; controls.maxDistance = 14;
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };
+controls.update();
+
+function addLights(sc) {
+  const hemi = new THREE.HemisphereLight(0xfff6ee, 0xcbb4a8, 1.5);
+  const key = new THREE.DirectionalLight(0xfff1e4, params.keyLight); key.position.set(3, 5, 4);
+  const fill = new THREE.DirectionalLight(0xdfe6ff, params.fillLight); fill.position.set(-4, 2, -2);
+  sc.add(hemi, key, fill);
+  return { hemi, key, fill };
+}
+const lights = addLights(scene);
+
+// growth shader patch: every vertex knows its pivot (xyz) and birth time (w)
+const U = { grow: { value: 1 }, dur: { value: 0.25 } };
+function growPatch(mat, emissiveFromColor = false) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uGrow = U.grow; sh.uniforms.uDur = U.dur;
+    sh.vertexShader = 'attribute vec4 aGrow;\nuniform float uGrow;\nuniform float uDur;\n' +
+      sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        float gS = clamp((uGrow - aGrow.w) / uDur, 0.0, 1.0);
+        gS = gS * gS * (3.0 - 2.0 * gS);
+        transformed = aGrow.xyz + (transformed - aGrow.xyz) * gS;
+        if (gS <= 0.0) transformed = vec3(0.0, -500.0, 0.0);`);
+    if (emissiveFromColor) {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n totalEmissiveRadiance *= vColor.rgb;');
+    }
+  };
+  mat.customProgramCacheKey = () => 'grow' + (emissiveFromColor ? 'E' : '');
+  return mat;
+}
+const MAT = {
+  stem:  growPatch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 })),
+  leaf:  growPatch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 })),
+  petal: growPatch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0 })),
+  glow:  growPatch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0,
+           emissive: 0xffffff, emissiveIntensity: params.glowStrength }), true),
+  line:  growPatch(new THREE.LineBasicMaterial({ color: 0x2b2440, depthTest: false, transparent: true, opacity: 0.8 })),
+  point: growPatch(new THREE.PointsMaterial({ color: 0xd8306a, size: 5, sizeAttenuation: false, depthTest: false, transparent: true })),
+  pot:   new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }),
+  soil:  new THREE.MeshStandardMaterial({ color: 0x5c4236, roughness: 1, metalness: 0 }),
+};
+
+// pot (shared geometry)
+const potGeo = new THREE.LatheGeometry([
+  [0.001, -0.72], [0.30, -0.72], [0.33, -0.68], [0.42, -0.10], [0.47, -0.08], [0.49, 0.0],
+  [0.47, 0.05], [0.42, 0.045], [0.405, -0.02], [0.001, -0.02],
+].map(p => new THREE.Vector2(p[0], p[1])), 36);
+const soilGeo = new THREE.CircleGeometry(0.41, 28).rotateX(-Math.PI / 2).translate(0, -0.025, 0);
+const shadowTex = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const x = cv.getContext('2d'), gr = x.createRadialGradient(64, 64, 4, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(60,40,50,0.35)'); gr.addColorStop(1, 'rgba(60,40,50,0)');
+  x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const shadowGeo = new THREE.PlaneGeometry(1.7, 1.7).rotateX(-Math.PI / 2).translate(0, -0.719, 0);
+const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false });
+function makePot() {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(potGeo, MAT.pot), new THREE.Mesh(soilGeo, MAT.soil), new THREE.Mesh(shadowGeo, shadowMat));
+  return g;
+}
+
+// ------------------------------------------------------------------ geometry builder
+const _v = new THREE.Vector3(), _n = new THREE.Vector3(), _nm = new THREE.Matrix3();
+class Builder {
+  constructor() { this.p = []; this.n = []; this.c = []; this.g = []; this.i = []; }
+  get count() { return this.p.length / 3; }
+  vert(x, y, z, nx, ny, nz, col, pv, birth) {
+    this.p.push(x, y, z); this.n.push(nx, ny, nz); this.c.push(col.r, col.g, col.b); this.g.push(pv.x, pv.y, pv.z, birth);
+  }
+  addTemplate(tpl, M, color, pivot, birth) {
+    const pos = tpl.attributes.position, nor = tpl.attributes.normal, base = this.count, fn = typeof color === 'function';
+    _nm.getNormalMatrix(M);
+    for (let k = 0; k < pos.count; k++) {
+      _v.fromBufferAttribute(pos, k);
+      const col = fn ? color(_v.x, _v.y, _v.z) : color;
+      _v.applyMatrix4(M);
+      _n.fromBufferAttribute(nor, k).applyMatrix3(_nm).normalize();
+      this.vert(_v.x, _v.y, _v.z, _n.x, _n.y, _n.z, col, pivot, birth);
+    }
+    const idx = tpl.index.array;
+    for (let k = 0; k < idx.length; k++) this.i.push(idx[k] + base);
+  }
+  geometry() {
+    if (!this.p.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    geo.setAttribute('aGrow', new THREE.Float32BufferAttribute(this.g, 4));
+    geo.setIndex(this.i);
+    geo.computeBoundingSphere();
+    return geo;
+  }
+}
+const SPHERE = new THREE.SphereGeometry(1, 8, 6); SPHERE.deleteAttribute('uv');
+const JOINT = new THREE.SphereGeometry(1, 6, 4); JOINT.deleteAttribute('uv');
+
+function perp(d, az, out = new THREE.Vector3()) {
+  const a = Math.abs(d.y) < 0.95 ? UP : XAX;
+  const u = new THREE.Vector3().crossVectors(d, a).normalize();
+  const v = new THREE.Vector3().crossVectors(d, u);
+  return out.copy(u).multiplyScalar(Math.cos(az)).addScaledVector(v, Math.sin(az));
+}
+
+function addTube(b, pts, r0, r1, col, pivot, birth, radial = 6) {
+  const n = pts.length, base = b.count, T = new THREE.Vector3(), B = new THREE.Vector3();
+  let N = null;
+  for (let i = 0; i < n; i++) {
+    if (i === 0) T.subVectors(pts[1], pts[0]);
+    else if (i === n - 1) T.subVectors(pts[n - 1], pts[n - 2]);
+    else T.subVectors(pts[i + 1], pts[i - 1]);
+    T.normalize();
+    if (!N) N = perp(T, 0); else N.addScaledVector(T, -N.dot(T)).normalize();
+    B.crossVectors(T, N);
+    const r = lerp(r0, r1, i / (n - 1)), p = pts[i];
+    for (let k = 0; k < radial; k++) {
+      const a = k / radial * TAU, ca = Math.cos(a), sa = Math.sin(a);
+      const nx = N.x * ca + B.x * sa, ny = N.y * ca + B.y * sa, nz = N.z * ca + B.z * sa;
+      b.vert(p.x + nx * r, p.y + ny * r, p.z + nz * r, nx, ny, nz, col, pivot, birth);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) for (let k = 0; k < radial; k++) {
+    const a = base + i * radial + k, b2 = base + i * radial + (k + 1) % radial, c = a + radial, d = b2 + radial;
+    b.i.push(a, b2, c, b2, d, c);
+  }
+}
+
+const _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
+function chain(...ms) { const out = new THREE.Matrix4(); for (const m of ms) out.multiply(m); return out; }
+const mT = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
+const mS = (x, y, z) => new THREE.Matrix4().makeScale(x, y, z);
+
+// ------------------------------------------------------------------ plant builder
+function buildPlant(gm) {
+  const g = gm.g, TR = new Set(gm.t), P = phenotype(g);
+  const rng = mulberry32(hashStr(encode(gm)));
+  const depth = P.depth, D = depth + 1, SEG = 4;
+  const stemB = new Builder(), leafB = new Builder(), petB = new Builder(), glowB = new Builder();
+  const lineP = [], lineG = [], ptP = [], ptG = [];
+  const spiral = TR.has('spiral'), twoTone = TR.has('twoTone'), dbl = TR.has('double'),
+        allGlow = TR.has('glow'), vari = TR.has('variegated');
+  const thick = params.stemThickness, nLeaves = Math.round(params.leavesPerBranch);
+
+  const leafHue = 0.27 + hueMix(0, P.hue2 - 0.27, 0.14);
+  const stemDark = hsl(hueMix(0.24, P.hue2, 0.12), 0.30, 0.34), stemTip = hsl(leafHue, 0.42, 0.46);
+  const leafC = hsl(leafHue, 0.45, 0.46), leafBase = hsl(leafHue, 0.42, 0.36), leafPale = hsl(P.hue2, 0.45, 0.82);
+  const c1 = hsl(P.hue1, 0.68, 0.66), c1d = hsl(P.hue1, 0.62, 0.52), c1l = hsl(P.hue1, 0.7, 0.76);
+  const c2 = hsl(P.hue2, 0.65, 0.62), centerC = hsl(hueMix(P.hue2, 0.12, 0.5), 0.7, 0.5);
+  const tmpC = new THREE.Color();
+
+  const petalColor = (inner) => (x, y, z) => {
+    const t = (z + 1) / 2;
+    if (twoTone) { const s = THREE.MathUtils.smoothstep(t, 0.38, 0.62); return tmpC.copy(inner ? c1 : c2).lerp(inner ? c2 : c1, s); }
+    return tmpC.copy(c1d).lerp(c1l, t);
+  };
+  const leafColor = (x, y, z) => {
+    if (vari && Math.abs(x) < 0.3) return tmpC.copy(leafPale);
+    return tmpC.copy(leafBase).lerp(leafC, (y + 1) / 2);
+  };
+
+  function addLeaf(p, dir, L, W, birth) {
+    const y = dir.clone();
+    const z = UP.clone().addScaledVector(y, -UP.dot(y));
+    if (z.lengthSq() < 1e-4) perp(y, 0, z);
+    z.normalize();
+    const x = new THREE.Vector3().crossVectors(y, z);
+    const R = new THREE.Matrix4().makeBasis(x, y, z);
+    leafB.addTemplate(SPHERE, chain(mT(p.x, p.y, p.z), R, mT(0, L, 0), mS(W, L, L * 0.08 + 0.004)), leafColor, p, birth);
+  }
+
+  function addFlower(p, d, len, birth) {
+    const face = d.clone().addScaledVector(UP, 0.9).normalize();
+    const R = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, face));
+    const fs = Math.min(0.24, Math.max(0.07, len * 0.42)) * params.flowerSize;
+    const glows = allGlow || rng() < P.glow * P.glow * 0.6;
+    const B = glows ? glowB : petB;
+    const n = P.petals, rot0 = rng() * TAU, cup = 0.22 + 0.3 * rng();
+    const base = chain(mT(p.x, p.y, p.z), R);
+    const ring = (L, W, tilt, off, inner) => {
+      for (let k = 0; k < n; k++) {
+        const a = off + k * TAU / n;
+        const M = chain(base, _m1.makeRotationY(a), _m2.makeRotationX(-tilt), mT(0, 0, L * 0.92), mS(W, L * 0.13 + 0.004, L));
+        B.addTemplate(SPHERE, M, petalColor(inner), p, birth);
+      }
+    };
+    ring(fs, fs * Math.min(0.62, 2.4 / n), cup, rot0, false);
+    if (dbl) ring(fs * 0.62, fs * 0.75 * Math.min(0.62, 2.4 / n), cup + 0.5, rot0 + Math.PI / n, true);
+    B.addTemplate(SPHERE, chain(base, mT(0, fs * 0.08, 0), mS(fs * 0.3, fs * 0.22, fs * 0.3)), centerC, p, birth);
+    ptP.push(p.x, p.y, p.z); ptG.push(p.x, p.y, p.z, birth);
+  }
+
+  function branch(start, dir, len, r0, level, az) {
+    const side = new THREE.Vector3(dir.x, 0, dir.z);
+    if (side.lengthSq() < 0.0025) perp(dir, az, side);
+    side.addScaledVector(dir, -side.dot(dir)).normalize();
+    if (spiral) side.crossVectors(dir, side).normalize();
+    const bend = P.curve + (spiral ? 0.55 * (P.curve < 0 ? -1 : 1) : 0);
+    const axis = new THREE.Vector3().crossVectors(dir, side).normalize();
+    const endDir = dir.clone().applyAxisAngle(axis, bend * (level === 0 ? 0.5 : 1));
+    const p1 = start.clone().addScaledVector(dir, len * 0.5);
+    const end = p1.clone().addScaledVector(endDir, len * 0.5);
+    const curve = new THREE.QuadraticBezierCurve3(start.clone(), p1, end);
+    const pts = []; for (let i = 0; i <= SEG; i++) pts.push(curve.getPoint(i / SEG));
+    const r1 = Math.max(r0 * 0.7, 0.006 * thick);
+    const birth = level / D;
+    const col = stemDark.clone().lerp(stemTip, level / Math.max(1, depth - 1));
+    addTube(stemB, pts, r0, r1, col, start, birth);
+    for (let i = 0; i < SEG; i++) {
+      lineP.push(pts[i].x, pts[i].y, pts[i].z, pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
+      lineG.push(start.x, start.y, start.z, birth, start.x, start.y, start.z, birth);
+    }
+    ptP.push(start.x, start.y, start.z); ptG.push(start.x, start.y, start.z, birth);
+
+    if (P.leafSize > 0.02 && nLeaves > 0 && (level > 0 || depth <= 2)) {
+      for (let k = 0; k < nLeaves; k++) {
+        const t = 0.3 + 0.6 * (k + 0.5) / nLeaves;
+        const lp = curve.getPoint(t), tan = curve.getTangent(t);
+        const laz = az + k * 2.39996 + level * 1.1 + (rng() - 0.5) * 0.6;
+        const ld = perp(tan, laz).addScaledVector(tan, 0.55).addScaledVector(UP, 0.25).normalize();
+        const L = P.leafSize * (0.55 + 0.45 * Math.min(1, len / P.len)) * (0.85 + 0.3 * rng());
+        addLeaf(lp, ld, L, P.leafWidth * L, (level + 0.75) / D);
+      }
+    }
+    if (level < depth - 1) {
+      stemB.addTemplate(JOINT, chain(mT(end.x, end.y, end.z), mS(r1 * 1.08, r1 * 1.08, r1 * 1.08)), col, end, (level + 1) / D);
+      const phase = (spiral ? 0.75 : 1.2) * (level + 1);
+      for (let i = 0; i < P.count; i++) {
+        const caz = az + i * TAU / P.count + phase + (rng() - 0.5) * 0.35;
+        const pd = perp(endDir, caz);
+        const ax = new THREE.Vector3().crossVectors(endDir, pd).normalize();
+        const cd = endDir.clone().applyAxisAngle(ax, P.angle * (0.85 + 0.3 * rng())).addScaledVector(UP, 0.1).normalize();
+        branch(end, cd, len * P.shrink * (0.88 + 0.24 * rng()), r1, level + 1, caz);
+      }
+    } else {
+      addFlower(end, endDir, len, (level + 1) / D);
+    }
+  }
+
+  const trunkDir = new THREE.Vector3((rng() - 0.5) * 0.15, 1, (rng() - 0.5) * 0.15).normalize();
+  branch(new THREE.Vector3(0, -0.04, 0), trunkDir, P.len, 0.055 * thick * (0.75 + 0.5 * P.len), 0, rng() * TAU);
+
+  // fit into the cell (shrink only, so small plants stay small)
+  let maxY = 0.5, maxR = 0.3;
+  for (const b of [stemB, leafB, petB, glowB]) for (let i = 0; i < b.p.length; i += 3) {
+    maxY = Math.max(maxY, b.p[i + 1]); maxR = Math.max(maxR, Math.hypot(b.p[i], b.p[i + 2]));
+  }
+  const scale = Math.min(1, 2.45 / maxY, 1.4 / maxR);
+
+  const group = new THREE.Group();
+  group.scale.setScalar(scale);
+  const pairs = [[stemB, MAT.stem], [leafB, MAT.leaf], [petB, MAT.petal], [glowB, MAT.glow]];
+  for (const [b, m] of pairs) { const geo = b.geometry(); if (geo) group.add(new THREE.Mesh(geo, m)); }
+  const skel = new THREE.Group(); skel.name = 'skeleton';
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(lineP, 3));
+  lg.setAttribute('aGrow', new THREE.Float32BufferAttribute(lineG, 4));
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.Float32BufferAttribute(ptP, 3));
+  pg.setAttribute('aGrow', new THREE.Float32BufferAttribute(ptG, 4));
+  const ls = new THREE.LineSegments(lg, MAT.line), pts = new THREE.Points(pg, MAT.point);
+  ls.renderOrder = pts.renderOrder = 10;
+  skel.add(ls, pts); skel.visible = params.showSkeleton;
+  group.add(skel);
+  return { group, dur: 1 / D, P };
+}
+function disposeGroup(gr) { gr.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+
+// ------------------------------------------------------------------ breeding
+function randomGenome(rng) { return { g: GENES.map(() => quant(rng())), t: [] }; }
+function makeChild(parents, rng) {
+  let g, t;
+  if (parents.length === 1) { g = parents[0].g.slice(); t = parents[0].t.slice(); }
+  else {
+    const [a, b] = parents;
+    g = a.g.map((v, i) => rng() < 0.5 ? v : b.g[i]);
+    t = [];
+    for (const tr of TRAITS) {
+      const ia = a.t.includes(tr.id), ib = b.t.includes(tr.id);
+      if ((ia && ib) || ((ia || ib) && rng() < 0.5)) t.push(tr.id);
+    }
+  }
+  for (let i = 0; i < g.length; i++) {
+    const jump = rng() < params.bigJumpChance, r = rng(), n = gauss(rng);
+    g[i] = quant(jump ? r : g[i] + n * params.mutationStrength);
+  }
+  if (rng() < params.rareTraitChance) {
+    const avail = TRAITS.filter(x => !t.includes(x.id));
+    if (avail.length) t.push(avail[Math.floor(rng() * avail.length)].id);
+  } else rng();
+  return { g, t };
+}
+function makeChildren(parents, key) {
+  const rng = mulberry32(hashStr(key));
+  if (!parents.length) return Array.from({ length: 9 }, () => randomGenome(rng));
+  return Array.from({ length: 9 }, () => makeChild(parents, rng));
+}
+const entryKey = (idx, parents) => `${params.seed}|${idx}|${parents.length ? parents.map(encode).join('+') : 'start'}`;
+
+// ------------------------------------------------------------------ thumbnails
+const thumbRenderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+thumbRenderer.setPixelRatio(1); thumbRenderer.setSize(128, 128);
+thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
+const thumbScene = new THREE.Scene(); const thumbLights = addLights(thumbScene);
+thumbScene.add(makePot());
+const thumbCam = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+thumbCam.position.set(0, 1.4, 6.6); thumbCam.lookAt(0, 0.85, 0);
+function thumbnail(gm) {
+  const b = buildPlant(gm);
+  b.group.getObjectByName('skeleton').visible = false;
+  thumbScene.add(b.group);
+  const gv = U.grow.value, dv = U.dur.value;
+  U.grow.value = 1; U.dur.value = b.dur;
+  thumbRenderer.setClearColor(cellColor(0), 1);
+  thumbRenderer.render(thumbScene, thumbCam);
+  const url = thumbRenderer.domElement.toDataURL('image/png');
+  U.grow.value = gv; U.dur.value = dv;
+  thumbScene.remove(b.group); disposeGroup(b.group);
+  return url;
+}
+
+// ------------------------------------------------------------------ state
+let history = [], current = 0, inspected = 4, picks = [], hoverCell = -1;
+const cells = Array.from({ length: 9 }, () => ({ gm: null, root: null, plant: null, grow: 1, dur: 0.25 }));
+for (let i = 0; i < 9; i++) {
+  const root = new THREE.Group(); root.add(makePot()); root.visible = false;
+  scene.add(root); cells[i].root = root;
+}
+const dirty = new Set(); let rebreedPending = false;
+
+function setCell(i, gm, regrow) {
+  const c = cells[i];
+  if (c.plant) { c.root.remove(c.plant); disposeGroup(c.plant); }
+  c.gm = gm;
+  const b = buildPlant(gm);
+  c.plant = b.group; c.dur = b.dur;
+  c.root.add(b.group);
+  if (regrow) c.grow = params.animateGrowth ? -i * 0.06 : 1;
+}
+
+function showEntry(regrow) {
+  const e = history[current];
+  e.children.forEach((gm, i) => setCell(i, gm, regrow));
+  picks = []; inspected = Math.min(inspected, 8);
+  refreshInspect(); updateOverlay(); renderStrip();
+}
+
+function resetPopulation() {
+  params.seed = Math.max(0, Math.floor(Number(params.seed) || 0));
+  history = [{ parents: [], key: entryKey(0, []), thumbs: [] }];
+  history[0].children = makeChildren([], history[0].key);
+  current = 0; inspected = 4;
+  showEntry(true);
+}
+
+function breed(parentIdx) {
+  const ps = parentIdx.map(i => ({ g: cells[i].gm.g.slice(), t: cells[i].gm.t.slice() }));
+  history.splice(current + 1);
+  const idx = history.length, key = entryKey(idx, ps);
+  history.push({ parents: ps, key, children: makeChildren(ps, key), thumbs: ps.map(thumbnail) });
+  current = idx; inspected = 4;
+  showEntry(true);
+  const label = ps.length === 2 ? `Crossed plants ${parentIdx[0] + 1} × ${parentIdx[1] + 1}` : `Bred from plant ${parentIdx[0] + 1}`;
+  toast(`${label} → generation ${idx}`);
+}
+
+function goTo(k) {
+  if (k === current) return;
+  current = k; showEntry(true);
+}
+
+function rebreedCurrent() {
+  const e = history[current];
+  if (!e.parents.length) return;
+  e.children = makeChildren(e.parents, e.key);
+  e.children.forEach((gm, i) => setCell(i, gm, false));
+  refreshInspect(); updateOverlay();
+}
+
+// ------------------------------------------------------------------ layout & overlay
+const cellsEl = document.getElementById('cells');
+const cellEls = [];
+for (let i = 0; i < 9; i++) {
+  const d = document.createElement('div'); d.className = 'cell';
+  d.innerHTML = `<span class="num">${i + 1}</span><span class="star"></span><span class="tag"></span>`;
+  cellsEl.appendChild(d); cellEls.push(d);
+}
+let W = 1, H = 1, rects = [];
+const PAD = 6, GAP = 6;
+function layout() {
+  W = stage.clientWidth; H = stage.clientHeight;
+  renderer.setSize(W, H, false);
+  const cw = (W - PAD * 2 - GAP * 2) / 3, ch = (H - PAD * 2 - GAP * 2) / 3;
+  rects = [];
+  for (let i = 0; i < 9; i++) {
+    const col = i % 3, row = Math.floor(i / 3);
+    const r = { x: PAD + col * (cw + GAP), y: PAD + row * (ch + GAP), w: cw, h: ch };
+    rects.push(r);
+    Object.assign(cellEls[i].style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+  }
+  const aspect = cw / Math.max(1, ch);
+  camera.aspect = aspect;
+  camera.zoom = aspect < 0.85 ? aspect / 0.85 : 1;
+  camera.updateProjectionMatrix();
+}
+function cellAt(x, y) {
+  for (let i = 0; i < 9; i++) { const r = rects[i]; if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return i; }
+  return -1;
+}
+function updateOverlay() {
+  cellEls.forEach((el, i) => {
+    el.classList.toggle('hover', i === hoverCell);
+    el.classList.toggle('inspect', i === inspected);
+    const pk = picks.indexOf(i);
+    el.classList.toggle('picked', pk >= 0);
+    el.querySelector('.tag').textContent = pk === 0 ? 'parent 1 — shift‑click another' : '';
+    const gm = cells[i].gm;
+    el.querySelector('.star').textContent = gm && gm.t.length ? '★'.repeat(Math.min(3, gm.t.length)) : '';
+  });
+}
+window.addEventListener('resize', layout);
+new ResizeObserver(layout).observe(stage);
+
+// ------------------------------------------------------------------ input
+let down = null;
+canvas.addEventListener('pointerdown', e => {
+  down = { x: e.offsetX, y: e.offsetY, t: performance.now(), button: e.button, shift: e.shiftKey };
+});
+canvas.addEventListener('pointerup', e => {
+  if (!down) return;
+  const moved = Math.hypot(e.offsetX - down.x, e.offsetY - down.y), dt = performance.now() - down.t;
+  const d = down; down = null;
+  if (moved > 6) return;
+  const i = cellAt(d.x, d.y); if (i < 0) return;
+  if (d.button === 2 || (d.button === 0 && dt > 550)) { inspect(i); return; }
+  if (d.button !== 0) return;
+  if (d.shift || e.shiftKey) {
+    const k = picks.indexOf(i);
+    if (k >= 0) picks.splice(k, 1); else picks.push(i);
+    if (picks.length === 2) { const pr = picks.slice(); picks = []; breed(pr); }
+    else updateOverlay();
+  } else {
+    picks = []; breed([i]);
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  const i = cellAt(e.offsetX, e.offsetY);
+  if (i !== hoverCell) { hoverCell = i; updateOverlay(); }
+});
+canvas.addEventListener('pointerleave', () => { hoverCell = -1; updateOverlay(); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && picks.length) { picks = []; updateOverlay(); } });
+
+// ------------------------------------------------------------------ genome panel
+const gRows = document.getElementById('gRows');
+const rowEls = GENES.map((gd, i) => {
+  const r = document.createElement('div'); r.className = 'gene';
+  r.innerHTML = `<span class="lbl">${gd.label}</span><span class="bar"><i></i></span><span class="val"></span>`;
+  gRows.appendChild(r); return r;
+});
+function inspect(i) { inspected = i; refreshInspect(); updateOverlay(); }
+function refreshInspect() {
+  const gm = cells[inspected].gm; if (!gm) return;
+  const P = phenotype(gm.g);
+  document.getElementById('gTitle').textContent = `plant ${inspected + 1} · generation ${current}`;
+  document.getElementById('gTraits').textContent = gm.t.length ? '★ ' + gm.t.map(traitName).join(', ') : '';
+  GENES.forEach((gd, i) => {
+    const r = rowEls[i], v = gm.g[i];
+    r.querySelector('.bar i').style.width = (v * 100).toFixed(1) + '%';
+    r.querySelector('.bar i').style.background = (i === 9 || i === 10) ? `hsl(${v * 360},65%,62%)` : '';
+    const desc = describeGene(i, gm.g, P);
+    r.querySelector('.lbl').innerHTML = `${gd.label}${desc ? ` <small>${desc}</small>` : ''}`;
+    r.querySelector('.val').textContent = v.toFixed(3);
+  });
+  document.getElementById('codeOut').value = encode(gm);
+  GENES.forEach((gd, i) => { geneProxy[gd.key] = gm.g[i]; });
+  geneCtrls.forEach(c => c.updateDisplay());
+}
+document.getElementById('copyCode').onclick = async () => {
+  const ok = await copyText(document.getElementById('codeOut').value);
+  toast(ok ? 'Seed code copied' : 'Copy failed — select the code and copy it by hand');
+};
+document.getElementById('loadCode').onclick = () => {
+  const gm = decode(document.getElementById('codeIn').value);
+  const msg = document.getElementById('codeMsg');
+  if (!gm) { msg.textContent = 'That is not a valid seed code (expected PB1-…).'; return; }
+  history[current].children[inspected] = gm;
+  setCell(inspected, gm, true);
+  refreshInspect(); updateOverlay();
+  msg.textContent = `Loaded into plant ${inspected + 1}. Click it to breed from it.`;
+};
+
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); return true; }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = s; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove(); return ok;
+  }
+}
+let toastT = 0;
+function toast(s) {
+  const t = document.getElementById('toast'); t.textContent = s; t.classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1800);
+}
+
+// ------------------------------------------------------------------ history strip
+const strip = document.getElementById('strip');
+function renderStrip() {
+  strip.innerHTML = '';
+  history.forEach((e, k) => {
+    if (k > 0) { const a = document.createElement('span'); a.className = 'arrow'; a.textContent = '›'; strip.appendChild(a); }
+    const t = document.createElement('div');
+    t.className = 'tile' + (k === current ? ' current' : '') + (k > current ? ' future' : '');
+    if (k === 0) {
+      t.classList.add('start');
+      t.innerHTML = `<div>🌱<br><b>Start</b><br><span class="lab">seed ${params.seed}</span></div>`;
+    } else {
+      if (e.parents.length === 2) t.classList.add('cross');
+      const imgs = e.thumbs.map(u => `<img src="${u}" alt="">`).join('<span class="x">×</span>');
+      const star = e.parents.some(p => p.t.length) ? '<span class="star">★</span>' : '';
+      t.innerHTML = `${star}<div class="imgs">${imgs}</div><div class="lab">Gen ${k}${e.parents.length === 2 ? ' (cross)' : ''}</div>`;
+      t.title = e.parents.map(encode).join('\n');
+    }
+    t.onclick = () => goTo(k);
+    strip.appendChild(t);
+  });
+  const cur = strip.querySelector('.tile.current');
+  if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+// ------------------------------------------------------------------ GUI
+const gui = new GUI({ container: document.getElementById('guiHost'), title: 'Controls' });
+const fSeed = gui.addFolder('Seed');
+const seedCtrl = fSeed.add(params, 'seed').step(1).name('Seed number').onFinishChange(resetPopulation);
+fSeed.add({ random() { params.seed = Math.floor(Math.random() * 1e6); seedCtrl.updateDisplay(); resetPopulation(); } }, 'random').name('Random seed');
+
+const fBreed = gui.addFolder('Breeding');
+const rebreed = () => { rebreedPending = true; };
+fBreed.add(params, 'mutationStrength', 0, 0.4, 0.005).name('Mutation strength').onChange(rebreed);
+fBreed.add(params, 'bigJumpChance', 0, 0.3, 0.005).name('Big jump chance').onChange(rebreed);
+fBreed.add(params, 'rareTraitChance', 0, 0.1, 0.001).name('Rare trait chance').onChange(rebreed);
+
+const geneProxy = {};
+GENES.forEach(gd => geneProxy[gd.key] = 0.5);
+const fGenes = gui.addFolder('Inspected plant genes');
+const geneCtrls = GENES.map((gd, i) => fGenes.add(geneProxy, gd.key, 0, 1, 0.001).name(gd.label).onChange(v => {
+  const gm = cells[inspected].gm; if (!gm) return;
+  gm.g[i] = quant(v); dirty.add(inspected);
+}));
+fGenes.close();
+
+const fShape = gui.addFolder('Plant build');
+const allDirty = () => { for (let i = 0; i < 9; i++) dirty.add(i); };
+fShape.add(params, 'stemThickness', 0.4, 2.2, 0.01).name('Stem thickness').onChange(allDirty);
+fShape.add(params, 'leavesPerBranch', 0, 4, 1).name('Leaves per branch').onChange(allDirty);
+fShape.add(params, 'flowerSize', 0.4, 2, 0.01).name('Flower size').onChange(allDirty);
+
+const fDisp = gui.addFolder('Display');
+const replay = () => cells.forEach((c, i) => c.grow = -i * 0.06);
+fDisp.add(params, 'animateGrowth').name('Animate growth').onChange(v => { if (v) replay(); else cells.forEach(c => c.grow = 1); });
+fDisp.add(params, 'growthTime', 0.5, 8, 0.1).name('Growth time (s)');
+fDisp.add({ replay() { if (!params.animateGrowth) { params.animateGrowth = true; gui.controllersRecursive().forEach(c => c.updateDisplay()); } replay(); } }, 'replay').name('Replay growth');
+fDisp.add(params, 'showSkeleton').name('Show skeleton').onChange(applyLook);
+fDisp.add(params, 'spinSpeed', 0, 1.5, 0.01).name('Turn speed');
+fDisp.add(params, 'glowStrength', 0, 2.5, 0.01).name('Glow strength').onChange(applyLook);
+fDisp.add(params, 'backgroundHue', 0, 1, 0.005).name('Background hue').onChange(applyLook);
+fDisp.add(params, 'potHue', 0, 1, 0.005).name('Pot hue').onChange(applyLook);
+fDisp.add(params, 'keyLight', 0, 5, 0.05).name('Key light').onChange(applyLook);
+fDisp.add(params, 'fillLight', 0, 3, 0.05).name('Fill light').onChange(applyLook);
+
+const fSet = gui.addFolder('Settings');
+fSet.add({ async copy() {
+  const s = settingsJSON();
+  document.getElementById('settingsIn').value = s;
+  const ok = await copyText(s);
+  toast(ok ? 'Settings copied as JSON' : 'Copy failed — JSON placed in the paste box');
+} }, 'copy').name('Copy settings');
+
+function cellColor(i) {
+  const hov = i === hoverCell, pk = picks.includes(i);
+  return hsl(params.backgroundHue, pk ? 0.62 : 0.5, hov ? 0.935 : 0.905);
+}
+function applyLook() {
+  MAT.glow.emissiveIntensity = params.glowStrength;
+  MAT.pot.color.copy(hsl(params.potHue, 0.45, 0.62));
+  for (const L of [lights, thumbLights]) { L.key.intensity = params.keyLight; L.fill.intensity = params.fillLight; }
+  cells.forEach(c => { const s = c.plant && c.plant.getObjectByName('skeleton'); if (s) s.visible = params.showSkeleton; });
+  const bg = hsl(params.backgroundHue, 0.35, 0.86);
+  document.documentElement.style.setProperty('--bg', '#' + bg.getHexString());
+}
+
+// ------------------------------------------------------------------ settings JSON
+function settingsJSON() {
+  const sliders = { ...params }; delete sliders.seed;
+  return JSON.stringify({
+    app: 'plant-biomorphs', version: 1, seed: params.seed, sliders, current, inspected,
+    history: history.map(e => ({ parents: e.parents.map(encode), children: e.children.map(encode) })),
+  });
+}
+document.getElementById('applySettings').onclick = () => {
+  const msg = document.getElementById('setMsg');
+  try {
+    const s = JSON.parse(document.getElementById('settingsIn').value);
+    if (typeof s.seed !== 'number') throw new Error('missing seed');
+    params.seed = Math.floor(s.seed);
+    for (const k in (s.sliders || {})) if (k in params && typeof s.sliders[k] === typeof params[k]) params[k] = s.sliders[k];
+    gui.controllersRecursive().forEach(c => c.updateDisplay());
+    applyLook();
+    if (Array.isArray(s.history) && s.history.length) {
+      const h = s.history.map((e, idx) => {
+        const parents = (e.parents || []).map(decode);
+        const children = (e.children || []).map(decode);
+        if (parents.some(p => !p) || children.length !== 9 || children.some(c => !c)) throw new Error('bad history entry ' + idx);
+        return { parents, children, key: entryKey(idx, parents), thumbs: parents.map(thumbnail) };
+      });
+      history = h;
+      current = Math.min(h.length - 1, Math.max(0, s.current | 0));
+      inspected = Math.min(8, Math.max(0, s.inspected | 0));
+      showEntry(true);
+    } else resetPopulation();
+    msg.textContent = 'Settings applied.';
+  } catch (err) { msg.textContent = 'Could not read settings: ' + err.message; }
+};
+
+// ------------------------------------------------------------------ loop
+const clock = new THREE.Clock();
+let time = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, clock.getDelta()); time += dt;
+  if (rebreedPending) { rebreedPending = false; rebreedCurrent(); }
+  if (dirty.size) {
+    for (const i of dirty) setCell(i, cells[i].gm, false);
+    dirty.clear(); applyLook(); refreshInspect(); updateOverlay();
+  }
+  controls.update();
+  renderer.setScissorTest(false);
+  renderer.setClearColor(hsl(params.backgroundHue, 0.35, 0.86), 1);
+  renderer.clear();
+  renderer.setScissorTest(true);
+  for (let i = 0; i < 9; i++) {
+    const c = cells[i];
+    if (params.animateGrowth && c.grow < 1) c.grow = Math.min(1, c.grow + dt / params.growthTime);
+    c.root.rotation.y = time * params.spinSpeed + i * 0.7;
+    cells.forEach((o, j) => o.root.visible = j === i);
+    const r = rects[i]; if (!r) continue;
+    const y = H - r.y - r.h;
+    renderer.setViewport(r.x, y, r.w, r.h);
+    renderer.setScissor(r.x, y, r.w, r.h);
+    renderer.setClearColor(cellColor(i), 1);
+    U.grow.value = c.grow; U.dur.value = c.dur;
+    renderer.render(scene, camera);
+  }
+}
+
+applyLook();
+layout();
+resetPopulation();
+frame();
+</script>
+</body>
+</html>

@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Space Colonization Plant</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e3ecf2; }
+  canvas { display: block; touch-action: none; }
+  #title {
+    position: fixed; left: 16px; top: 12px; pointer-events: none;
+    font: 600 16px/1.3 system-ui, -apple-system, Segoe UI, sans-serif; color: #4b5866;
+  }
+  #title small { display: block; font-weight: 400; font-size: 12px; opacity: .75; }
+  #info {
+    position: fixed; left: 12px; bottom: 12px; pointer-events: none; white-space: pre;
+    font: 12px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; color: #4b5866;
+    background: rgba(255,255,255,.5); padding: 8px 11px; border-radius: 10px;
+  }
+  .paste-box { padding: 4px 8px 8px; font-family: var(--font-family); font-size: var(--font-size); color: var(--text-color); }
+  .paste-box label { display: block; margin: 2px 0 4px; opacity: .85; }
+  .paste-box textarea {
+    width: 100%; box-sizing: border-box; height: 64px; resize: vertical;
+    font: 10.5px/1.35 ui-monospace, Consolas, monospace; color: var(--text-color);
+    background: var(--widget-color); border: none; border-radius: var(--widget-border-radius); padding: 4px 5px; outline: none;
+  }
+  .paste-box textarea:focus { background: var(--focus-color); }
+  .paste-box button {
+    margin-top: 4px; width: 100%; height: var(--widget-height); border: none; cursor: pointer;
+    background: var(--widget-color); color: var(--text-color); border-radius: var(--widget-border-radius);
+    font-family: var(--font-family); font-size: var(--font-size);
+  }
+  .paste-box button:hover { background: var(--hover-color); }
+  .paste-box .msg { min-height: 14px; margin-top: 3px; opacity: .8; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="title">Space colonization plant<small>drag to orbit · wheel / pinch to zoom</small></div>
+<div id="info"></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+
+// =====================================================================
+//  Settings
+// =====================================================================
+const DEFAULTS = {
+  seed: 1234,
+  grow: 1,
+  playSeconds: 8,
+  showSkeleton: false,
+  skeletonDot: 4,
+
+  crownShape: 'sphere',
+  pointCount: 900,
+  crownSize: 2.6,
+  crownHeight: 2.2,
+  crownLift: 0.9,
+
+  influence: 0.6,
+  kill: 0.14,
+  segLen: 0.06,
+  maxIter: 400,
+  upPull: 0.15,
+  wiggle: 0.12,
+
+  pipeN: 2.5,
+  tipRadius: 0.009,
+  smoothing: 2,
+  sides: 8,
+  barkColor: '#8c6b5a',
+  twigColor: '#ad9473',
+
+  leaves: true,
+  leafSize: 0.13,
+  leafWidth: 0.5,
+  leafThickness: 0.14,
+  leafTwig: 5,
+  leafDensity: 1.5,
+  leafAngle: 55,
+  leafDroop: 0.25,
+  leafColor: '#78b07a',
+  leafColor2: '#b9d78c',
+  leafVariation: 0.55,
+
+  flowers: true,
+  flowerShare: 0.1,
+  flowerSize: 0.13,
+  petalColor: '#f5a8bb',
+  centreColor: '#f6d36e',
+
+  potSize: 1,
+  potColor: '#d99b7e',
+  soilColor: '#6f5546',
+  background: '#e3ecf2',
+  light: 1,
+  lightAngle: 35,
+};
+const P = { ...DEFAULTS };
+
+const SHAPES = {
+  'Sphere': 'sphere',
+  'Cone': 'cone',
+  'Upside-down cone (vase)': 'vase',
+  'Heart': 'heart',
+  'Flat umbrella': 'umbrella',
+};
+
+const DEG = Math.PI / 180;
+const SOIL_Y = 0.9;           // soil height inside a pot of size 1
+const BIG = 1 << 29;
+
+// =====================================================================
+//  Seeded randomness
+// =====================================================================
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// Stateless hash -> [0,1) for per-node decorations (stable while replaying growth).
+function hash01(seed, i, j) {
+  let h = Math.imul(seed ^ 0x9E3779B9, 0x85EBCA6B) ^ Math.imul(i + 0x632BE5AB, 0xC2B2AE35) ^ Math.imul(j + 0x165667B1, 0x27D4EB2F);
+  h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D);
+  h ^= h >>> 12; h = Math.imul(h, 0x297A2D39);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+const seedInt = () => (Math.floor(Math.abs(Number(P.seed) || 0)) >>> 0);
+
+// =====================================================================
+//  Space colonization (Runions et al. 2007)
+// =====================================================================
+// Crown test in normalised coordinates: x,z in [-1,1] (width), y in [-1,1] (height).
+function crownTest(shape, x, y, z) {
+  const r2 = x * x + z * z;
+  switch (shape) {
+    case 'cone': { const rr = 1 - (y + 1) * 0.5; return r2 <= rr * rr; }        // apex on top
+    case 'vase': { const rr = (y + 1) * 0.5; return r2 <= rr * rr; }            // apex at bottom
+    case 'heart': {                                                             // classic 3D heart surface
+      const X = x * 1.14, Y = z * 1.14, Z = y * 1.115 + 0.115;
+      const a = X * X + 2.25 * Y * Y + Z * Z - 1;
+      return a * a * a - X * X * Z * Z * Z - 0.1125 * Y * Y * Z * Z * Z <= 0;
+    }
+    case 'umbrella': {                                                          // thin, gently domed canopy
+      if (r2 > 1) return false;
+      const top = 1 - 0.5 * r2;
+      return y <= top && y >= top - 0.38;
+    }
+    default: return x * x + y * y + z * z <= 1;                                 // sphere / ellipsoid
+  }
+}
+
+function simulate() {
+  const t0 = performance.now();
+  const rng = mulberry32(seedInt() + 0x2F6B);
+  const R = P.crownSize * 0.5, H = P.crownHeight, lift = P.crownLift;
+
+  // --- scatter attraction points inside the crown volume
+  const want = Math.round(P.pointCount);
+  const px = new Float32Array(want), py = new Float32Array(want), pz = new Float32Array(want);
+  let count = 0, tries = 0;
+  while (count < want && tries < want * 400) {
+    tries++;
+    const x = rng() * 2 - 1, y = rng() * 2 - 1, z = rng() * 2 - 1;
+    if (!crownTest(P.crownShape, x, y, z)) continue;
+    px[count] = x * R; py[count] = lift + (y + 1) * 0.5 * H; pz[count] = z * R;
+    count++;
+  }
+
+  const seg = P.segLen;
+  const di2 = P.influence * P.influence;
+  const dk = Math.max(P.kill, seg * 0.5);    // below half a segment a node can hop over a point forever
+  const dk2 = dk * dk;
+
+  // --- node storage (parents always have lower ids than children)
+  const nX = [], nY = [], nZ = [], par = [], birth = [], kids = [], aX = [], aY = [], aZ = [], aN = [];
+  const add = (x, y, z, p, b) => {
+    const id = nX.length;
+    nX.push(x); nY.push(y); nZ.push(z); par.push(p); birth.push(b); kids.push(null);
+    aX.push(0); aY.push(0); aZ.push(0); aN.push(0);
+    if (p >= 0) { if (kids[p]) kids[p].push(id); else kids[p] = [id]; }
+    return id;
+  };
+  add(0, -0.06, 0, -1, 0);                                   // root, just under the soil
+  let trunkTip = add(0, Math.max(seg * 2, 0.08), 0, 0, 0);   // short trunk node
+
+  const alive = new Uint8Array(count).fill(1);
+  let aliveN = count;
+  const death = new Float32Array(count).fill(1e9);
+  const nearI = new Int32Array(count).fill(-1);
+  const nearD = new Float64Array(count).fill(Infinity);
+  let checked = 1;   // the buried root never attracts growth
+
+  // Nodes never move, so each point only needs to be compared with the nodes added since last time.
+  const refresh = (iter) => {
+    const end = nX.length;
+    for (let i = 0; i < count; i++) {
+      if (!alive[i]) continue;
+      let bd = nearD[i], bi = nearI[i];
+      const x = px[i], y = py[i], z = pz[i];
+      for (let j = checked; j < end; j++) {
+        const dx = nX[j] - x, dy = nY[j] - y, dz = nZ[j] - z;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d < bd) { bd = d; bi = j; }
+      }
+      nearD[i] = bd; nearI[i] = bi;
+      if (bd < dk2) { alive[i] = 0; death[i] = iter; aliveN--; }
+    }
+    checked = end;
+  };
+  refresh(0);
+
+  let iter = 0, last = 0, everInfluenced = false;
+  const infl = [];
+  const MAX_NODES = 60000;
+  const dupD2 = (seg * 0.25) ** 2;
+
+  while (iter < P.maxIter && aliveN > 0 && nX.length < MAX_NODES) {
+    iter++;
+    // 1) every live point within the influence radius pulls on its nearest node
+    infl.length = 0;
+    for (let i = 0; i < count; i++) {
+      if (!alive[i] || nearD[i] > di2) continue;
+      const j = nearI[i];
+      const dx = px[i] - nX[j], dy = py[i] - nY[j], dz = pz[i] - nZ[j];
+      const l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+      if (aN[j] === 0) infl.push(j);
+      aX[j] += dx / l; aY[j] += dy / l; aZ[j] += dz / l; aN[j]++;
+    }
+    // 2) every influenced node grows one segment toward the average direction
+    let grew = 0;
+    if (infl.length === 0) {
+      if (everInfluenced) break;                         // nothing left within reach
+      if (nY[trunkTip] > lift + H + 0.5) break;           // trunk overshot the crown
+      trunkTip = add(nX[trunkTip], nY[trunkTip] + seg, nZ[trunkTip], trunkTip, iter);  // bare trunk phase
+      grew = 1;
+    } else {
+      everInfluenced = true;
+      for (const j of infl) {
+        let dx = aX[j], dy = aY[j], dz = aZ[j];
+        aX[j] = aY[j] = aZ[j] = 0; aN[j] = 0;
+        let l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (l < 1e-6) { dx = rng() - 0.5; dy = rng() - 0.5; dz = rng() - 0.5; l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1; }
+        dx /= l; dy /= l; dz /= l;
+        dy += P.upPull;
+        const u = rng() * 2 - 1, th = rng() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+        dx += P.wiggle * s * Math.cos(th); dy += P.wiggle * u; dz += P.wiggle * s * Math.sin(th);
+        l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+        const x = nX[j] + dx / l * seg, y = nY[j] + dy / l * seg, z = nZ[j] + dz / l * seg;
+        let dup = false;
+        const kj = kids[j];
+        if (kj) for (const c of kj) {
+          const ex = nX[c] - x, ey = nY[c] - y, ez = nZ[c] - z;
+          if (ex * ex + ey * ey + ez * ez < dupD2) { dup = true; break; }
+        }
+        if (!dup) { add(x, y, z, j, iter); grew++; }
+      }
+    }
+    if (!grew) break;
+    last = iter;
+    // 3) points closer than the kill distance to any node are removed
+    refresh(iter);
+  }
+
+  const N = nX.length;
+  const nKids = new Int32Array(N);
+  let tipCount = 0;
+  for (let i = 0; i < N; i++) { nKids[i] = kids[i] ? kids[i].length : 0; if (!nKids[i]) tipCount++; }
+  return {
+    count, px, py, pz, death,
+    nodeCount: N,
+    x: Float32Array.from(nX), y: Float32Array.from(nY), z: Float32Array.from(nZ),
+    parent: Int32Array.from(par), birth: Int32Array.from(birth), nKids, tipCount,
+    iterations: last, leftover: aliveN, ms: performance.now() - t0,
+  };
+}
+
+// =====================================================================
+//  Renderer, scene, lights
+// =====================================================================
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(P.background);
+
+const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.05, 200);
+camera.position.set(3.4, 3.6, 8.8);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 2.1, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 1.2;
+controls.maxDistance = 30;
+controls.maxPolarAngle = Math.PI * 0.53;
+controls.update();
+
+const hemi = new THREE.HemisphereLight(0xfff3ea, 0xb7c4d8, 1.9);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xfff0e0, 2.3);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -5; key.shadow.camera.right = 5;
+key.shadow.camera.top = 5; key.shadow.camera.bottom = -5;
+key.shadow.camera.near = 1; key.shadow.camera.far = 40;
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.025;
+key.target.position.set(0, 1.8, 0);
+scene.add(key, key.target);
+const fill = new THREE.DirectionalLight(0xdce6ff, 0.6);
+fill.position.set(-6, 3, -3);
+scene.add(fill);
+
+// floor that only shows the soft shadow, so the background stays a plain pastel
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2),
+  new THREE.ShadowMaterial({ color: 0x4f5d73, opacity: 0.2 })
+);
+floor.receiveShadow = true;
+scene.add(floor);
+
+// =====================================================================
+//  Clay pot
+// =====================================================================
+const potMat = new THREE.MeshStandardMaterial({ color: P.potColor, roughness: 0.92, metalness: 0 });
+const soilMat = new THREE.MeshStandardMaterial({ color: P.soilColor, roughness: 1, metalness: 0 });
+const potGroup = new THREE.Group();
+scene.add(potGroup);
+{
+  const prof = [
+    [0, 0], [0.40, 0], [0.45, 0.012], [0.47, 0.05], [0.585, 0.75], [0.60, 0.785],
+    [0.655, 0.795], [0.69, 0.83], [0.703, 0.88], [0.695, 0.93], [0.668, 0.958],
+    [0.625, 0.966], [0.588, 0.952], [0.567, 0.925], [0.555, 0.84],
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+  const pot = new THREE.Mesh(new THREE.LatheGeometry(prof, 72), potMat);
+  pot.castShadow = true; pot.receiveShadow = true;
+  potGroup.add(pot);
+  const soilProf = [[0, SOIL_Y + 0.012], [0.25, SOIL_Y + 0.006], [0.45, SOIL_Y - 0.008], [0.566, SOIL_Y - 0.03], [0.56, SOIL_Y - 0.08]]
+    .map(([x, y]) => new THREE.Vector2(x, y));
+  const soil = new THREE.Mesh(new THREE.LatheGeometry(soilProf, 64), soilMat);
+  soil.receiveShadow = true;
+  potGroup.add(soil);
+}
+
+// =====================================================================
+//  Plant objects
+// =====================================================================
+const plantGroup = new THREE.Group();
+scene.add(plantGroup);
+
+// --- branches: one merged tube mesh, buffers reused between rebuilds
+const barkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
+const tubeGeo = new THREE.BufferGeometry();
+const tubeMesh = new THREE.Mesh(tubeGeo, barkMat);
+tubeMesh.castShadow = true; tubeMesh.receiveShadow = true; tubeMesh.frustumCulled = false;
+plantGroup.add(tubeMesh);
+let tubeCapV = 0, tubeCapI = 0, tubePos, tubeNor, tubeCol, tubeIdx;
+function ensureTubeCapacity(nv, ni) {
+  if (nv <= tubeCapV && ni <= tubeCapI) return;
+  tubeCapV = Math.max(nv, Math.ceil(tubeCapV * 1.5), 1024);
+  tubeCapI = Math.max(ni, Math.ceil(tubeCapI * 1.5), 4096);
+  tubeGeo.dispose();
+  tubePos = new Float32Array(tubeCapV * 3);
+  tubeNor = new Float32Array(tubeCapV * 3);
+  tubeCol = new Float32Array(tubeCapV * 3);
+  tubeIdx = new Uint32Array(tubeCapI);
+  tubeGeo.setAttribute('position', new THREE.BufferAttribute(tubePos, 3).setUsage(THREE.DynamicDrawUsage));
+  tubeGeo.setAttribute('normal', new THREE.BufferAttribute(tubeNor, 3).setUsage(THREE.DynamicDrawUsage));
+  tubeGeo.setAttribute('color', new THREE.BufferAttribute(tubeCol, 3).setUsage(THREE.DynamicDrawUsage));
+  tubeGeo.setIndex(new THREE.BufferAttribute(tubeIdx, 1).setUsage(THREE.DynamicDrawUsage));
+}
+function markRange(attr, n) {
+  if (attr.addUpdateRange) { attr.clearUpdateRanges(); attr.addUpdateRange(0, n); }
+  attr.needsUpdate = true;
+}
+
+// --- shared helpers for clay-like ellipsoid geometry
+function smoothSeams(g) {
+  // average normals of coincident vertices (sphere seams / poles) so the clay looks seamless
+  const p = g.attributes.position, n = g.attributes.normal, map = new Map();
+  for (let i = 0; i < p.count; i++) {
+    const k = p.getX(i).toFixed(4) + ',' + p.getY(i).toFixed(4) + ',' + p.getZ(i).toFixed(4);
+    let e = map.get(k); if (!e) { e = [0, 0, 0, []]; map.set(k, e); }
+    e[0] += n.getX(i); e[1] += n.getY(i); e[2] += n.getZ(i); e[3].push(i);
+  }
+  for (const e of map.values()) {
+    const l = Math.hypot(e[0], e[1], e[2]) || 1;
+    for (const i of e[3]) n.setXYZ(i, e[0] / l, e[1] / l, e[2] / l);
+  }
+  return g;
+}
+function mergeGeos(list) {
+  let nv = 0, ni = 0;
+  for (const g of list) { nv += g.attributes.position.count; ni += g.index.count; }
+  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), idx = new Uint32Array(ni);
+  let vo = 0, io = 0;
+  for (const g of list) {
+    pos.set(g.attributes.position.array, vo * 3);
+    nor.set(g.attributes.normal.array, vo * 3);
+    const ia = g.index.array;
+    for (let k = 0; k < ia.length; k++) idx[io + k] = ia[k] + vo;
+    vo += g.attributes.position.count; io += ia.length;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+// Leaf: flattened, slightly pointed and cupped ellipsoid. Base at origin, length 1 along +Z, face normal +Y.
+function makeLeafGeometry(width, thick) {
+  const g = new THREE.SphereGeometry(0.5, 16, 10);
+  g.rotateX(Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const t = p.getZ(i) + 0.5;
+    const taper = 1.15 - 0.5 * t;
+    const x = p.getX(i) * width * taper;
+    const y = p.getY(i) * thick + 0.55 * x * x - 0.07 * t * t;
+    p.setXYZ(i, x, y, t);
+  }
+  g.computeVertexNormals();
+  return smoothSeams(g);
+}
+
+// Flower: five cupped petals around +Y plus a centre.
+function makePetalGeometry() {
+  const list = [];
+  for (let k = 0; k < 5; k++) {
+    const g = new THREE.SphereGeometry(1, 12, 8);
+    g.scale(0.3, 0.075, 0.5).translate(0, 0, 0.5).rotateX(-0.38).rotateY(k * Math.PI * 2 / 5);
+    list.push(g);
+  }
+  return mergeGeos(list);
+}
+const centreGeo = new THREE.SphereGeometry(0.24, 14, 10).scale(1, 0.7, 1).translate(0, 0.08, 0);
+
+const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
+const petalMat = new THREE.MeshStandardMaterial({ color: P.petalColor, roughness: 0.78, metalness: 0 });
+const centreMat = new THREE.MeshStandardMaterial({ color: P.centreColor, roughness: 0.85, metalness: 0 });
+let leafGeo = makeLeafGeometry(P.leafWidth, P.leafThickness);
+const petalGeo = makePetalGeometry();
+
+const WHITE = new THREE.Color(1, 1, 1);
+function makeInstanced(geo, mat, cap, withColor) {
+  const m = new THREE.InstancedMesh(geo, mat, cap);
+  m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  if (withColor) { m.setColorAt(0, WHITE); m.instanceColor.setUsage(THREE.DynamicDrawUsage); }
+  m.count = 0;
+  m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+  plantGroup.add(m);
+  return m;
+}
+let leafMesh = makeInstanced(leafGeo, leafMat, 2048, true);
+let petalMesh = makeInstanced(petalGeo, petalMat, 256, false);
+let centreMesh = makeInstanced(centreGeo, centreMat, 256, false);
+let leafCap = 2048, flowerCap = 256;
+
+function ensureLeafCap(n) {
+  if (n <= leafCap) return;
+  leafCap = Math.max(n, Math.ceil(leafCap * 1.5));
+  plantGroup.remove(leafMesh); leafMesh.dispose();
+  leafMesh = makeInstanced(leafGeo, leafMat, leafCap, true);
+}
+function ensureFlowerCap(n) {
+  if (n <= flowerCap) return;
+  flowerCap = Math.max(n, Math.ceil(flowerCap * 1.5));
+  plantGroup.remove(petalMesh); petalMesh.dispose();
+  plantGroup.remove(centreMesh); centreMesh.dispose();
+  petalMesh = makeInstanced(petalGeo, petalMat, flowerCap, false);
+  centreMesh = makeInstanced(centreGeo, centreMat, flowerCap, false);
+}
+
+// --- skeleton overlay: attraction points (round dots) + branch graph (lines), drawn on top
+const skelGroup = new THREE.Group();
+skelGroup.visible = false;
+plantGroup.add(skelGroup);
+const lineGeo = new THREE.BufferGeometry();
+const lineMat = new THREE.LineBasicMaterial({ color: 0x2c4a6e, transparent: true, opacity: 0.8, depthTest: false, depthWrite: false });
+const skelLines = new THREE.LineSegments(lineGeo, lineMat);
+skelLines.renderOrder = 10; skelLines.frustumCulled = false;
+skelGroup.add(skelLines);
+let lineCap = 0, linePos;
+
+const pointsMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uK: { value: 0 }, uSize: { value: P.skeletonDot }, uPR: { value: renderer.getPixelRatio() },
+    uColor: { value: new THREE.Vector3(0.97, 0.42, 0.33) },
+  },
+  vertexShader: /* glsl */`
+    attribute float aDeath;
+    uniform float uK, uSize, uPR;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * mv;
+      float alive = step(uK, aDeath - 0.0001);
+      gl_PointSize = alive * uSize * uPR * clamp(7.0 / -mv.z, 0.35, 3.0);
+      if (alive < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }`,
+  fragmentShader: /* glsl */`
+    uniform vec3 uColor;
+    void main() {
+      vec2 c = gl_PointCoord - 0.5;
+      float d = dot(c, c);
+      if (d > 0.25) discard;
+      gl_FragColor = vec4(uColor * (1.0 - d * 0.8), 0.95);
+    }`,
+  transparent: true, depthTest: false, depthWrite: false,
+});
+const pointsGeo = new THREE.BufferGeometry();
+const skelPoints = new THREE.Points(pointsGeo, pointsMat);
+skelPoints.renderOrder = 11; skelPoints.frustumCulled = false;
+skelGroup.add(skelPoints);
+
+// =====================================================================
+//  Simulation result + per-stage buffers
+// =====================================================================
+let sim = null;
+let vis, rad, acc, tipDist, mainC, bestR, raw, dispA, dispB, chX, chY, chZ, chR;
+const stats = { visCount: 0, tips: 0, leaves: 0, flowers: 0, kf: 0 };
+
+function runSim() {
+  sim = simulate();
+  const N = sim.nodeCount;
+  vis = new Uint8Array(N); rad = new Float32Array(N); acc = new Float64Array(N);
+  tipDist = new Int32Array(N); mainC = new Int32Array(N); bestR = new Float32Array(N);
+  raw = new Float32Array(N * 3); dispA = new Float32Array(N * 3); dispB = new Float32Array(N * 3);
+  chX = new Float32Array(N + 2); chY = new Float32Array(N + 2); chZ = new Float32Array(N + 2); chR = new Float32Array(N + 2);
+
+  // attraction points for the skeleton view
+  const c = sim.count, pp = new Float32Array(c * 3);
+  for (let i = 0; i < c; i++) { pp[i * 3] = sim.px[i]; pp[i * 3 + 1] = sim.py[i]; pp[i * 3 + 2] = sim.pz[i]; }
+  pointsGeo.dispose();
+  pointsGeo.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+  pointsGeo.setAttribute('aDeath', new THREE.BufferAttribute(sim.death, 1));
+
+  // branch-graph lines
+  if (N * 6 > lineCap) {
+    lineCap = N * 6;
+    linePos = new Float32Array(lineCap);
+    lineGeo.dispose();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3).setUsage(THREE.DynamicDrawUsage));
+  }
+  ensureFlowerCap(sim.tipCount);
+}
+
+// =====================================================================
+//  Build the plant for the current Grow value
+// =====================================================================
+function buildStage() {
+  const S = sim, N = S.nodeCount, T = S.iterations;
+  const X = S.x, Y = S.y, Z = S.z, par = S.parent, birth = S.birth;
+  const kf = P.grow * T;
+  const full = Math.floor(kf + 1e-7);
+  const frac = kf - full;
+  stats.kf = kf;
+
+  // visibility (replayed from the stored birth iteration) + raw positions
+  let visCount = 0;
+  for (let i = 0; i < N; i++) {
+    const b = birth[i];
+    let v = 0;
+    if (b <= full) v = 1; else if (b === full + 1 && frac > 1e-4) v = 2;
+    vis[i] = v;
+    if (!v) continue;
+    visCount++;
+    const o = i * 3;
+    if (v === 1) { raw[o] = X[i]; raw[o + 1] = Y[i]; raw[o + 2] = Z[i]; }
+    else {
+      const p = par[i];
+      raw[o] = X[p] + (X[i] - X[p]) * frac;
+      raw[o + 1] = Y[p] + (Y[i] - Y[p]) * frac;
+      raw[o + 2] = Z[p] + (Z[i] - Z[p]) * frac;
+    }
+  }
+
+  // pipe model: tips get the twig radius, parent^n = sum(child^n). Also distance-to-tip and thickest child.
+  const n = P.pipeN, invN = 1 / n, rt = P.tipRadius, rtn = Math.pow(rt, n);
+  acc.fill(0); bestR.fill(0); mainC.fill(-1); tipDist.fill(BIG);
+  let tips = 0;
+  for (let i = N - 1; i >= 0; i--) {
+    if (!vis[i]) continue;
+    let r, rn;
+    if (acc[i] > 0) { rn = acc[i]; r = Math.pow(rn, invN); }
+    else { rn = rtn; r = rt; tips++; }
+    rad[i] = r;
+    if (tipDist[i] === BIG) tipDist[i] = 0;
+    const p = par[i];
+    if (p >= 0) {
+      acc[p] += rn;
+      if (r > bestR[p]) { bestR[p] = r; mainC[p] = i; }
+      const td = tipDist[i] + 1;
+      if (td < tipDist[p]) tipDist[p] = td;
+    }
+  }
+
+  // optional smoothing of the jaggy skeleton (root and tips stay fixed)
+  let D = raw;
+  const passes = Math.round(P.smoothing);
+  if (passes > 0) {
+    let A = raw, B = dispA;
+    for (let s = 0; s < passes; s++) {
+      B.set(A);
+      for (let i = 0; i < N; i++) {
+        if (!vis[i]) continue;
+        const p = par[i], c = mainC[i];
+        if (p < 0 || c < 0) continue;
+        const o = i * 3, op = p * 3, oc = c * 3;
+        B[o] = 0.5 * A[o] + 0.25 * (A[op] + A[oc]);
+        B[o + 1] = 0.5 * A[o + 1] + 0.25 * (A[op + 1] + A[oc + 1]);
+        B[o + 2] = 0.5 * A[o + 2] + 0.25 * (A[op + 2] + A[oc + 2]);
+      }
+      A = B; B = (B === dispA) ? dispB : dispA;
+    }
+    D = A;
+  }
+
+  stats.visCount = visCount; stats.tips = tips;
+  buildTubes(D, visCount);
+  stats.leaves = buildLeaves(D, kf);
+  stats.flowers = buildFlowers(D, kf);
+  buildSkeleton(kf);
+  updateInfo();
+}
+
+const colA = new THREE.Color(), colB = new THREE.Color();
+function buildTubes(D, visCount) {
+  const S = sim, N = S.nodeCount, par = S.parent;
+  const K = Math.max(3, Math.round(P.sides));
+  let chains = 0;
+  for (let i = 0; i < N; i++) if (vis[i]) { const p = par[i]; if (p < 0 || mainC[p] !== i) chains++; }
+  const rings = visCount + chains;
+  ensureTubeCapacity(rings * K + chains + 4, rings * K * 6 + chains * K * 3 + 12);
+
+  const COS = new Float32Array(K), SIN = new Float32Array(K);
+  for (let k = 0; k < K; k++) { COS[k] = Math.cos(k / K * Math.PI * 2); SIN[k] = Math.sin(k / K * Math.PI * 2); }
+  const cT = colA.set(P.twigColor), cB = colB.set(P.barkColor);
+  const r0 = P.tipRadius * 1.2, r1 = P.tipRadius * 6;
+  const pos = tubePos, nor = tubeNor, col = tubeCol, idx = tubeIdx;
+  let v = 0, ii = 0;
+
+  for (let s = 0; s < N; s++) {
+    if (!vis[s]) continue;
+    const p = par[s];
+    if (p >= 0 && mainC[p] === s) continue;           // not the start of a chain
+    // gather the chain: start at the parent (with this branch's radius), follow the thickest child
+    let m = 0;
+    if (p >= 0) { chX[m] = D[p * 3]; chY[m] = D[p * 3 + 1]; chZ[m] = D[p * 3 + 2]; chR[m] = rad[s]; m++; }
+    for (let c = s; c >= 0; c = mainC[c]) { chX[m] = D[c * 3]; chY[m] = D[c * 3 + 1]; chZ[m] = D[c * 3 + 2]; chR[m] = rad[c]; m++; }
+    if (m < 2) continue;
+
+    const base = v;
+    let nx = 0, ny = 0, nz = 0, tx = 0, ty = 1, tz = 0, lr = 0, lg = 0, lb = 0;
+    for (let j = 0; j < m; j++) {
+      const a = j > 0 ? j - 1 : 0, b = j < m - 1 ? j + 1 : m - 1;
+      const dx = chX[b] - chX[a], dy = chY[b] - chY[a], dz = chZ[b] - chZ[a];
+      const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (l > 1e-9) { tx = dx / l; ty = dy / l; tz = dz / l; }
+      if (j === 0) { if (Math.abs(ty) < 0.9) { nx = 0; ny = 1; nz = 0; } else { nx = 1; ny = 0; nz = 0; } }
+      // parallel transport: remove the tangent component from the previous normal
+      let d = nx * tx + ny * ty + nz * tz;
+      nx -= tx * d; ny -= ty * d; nz -= tz * d;
+      let nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (nl < 1e-5) {
+        if (Math.abs(ty) < 0.9) { nx = 0; ny = 1; nz = 0; } else { nx = 1; ny = 0; nz = 0; }
+        d = nx * tx + ny * ty + nz * tz; nx -= tx * d; ny -= ty * d; nz -= tz * d;
+        nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      }
+      nx /= nl; ny /= nl; nz /= nl;
+      const bx = ty * nz - tz * ny, by = tz * nx - tx * nz, bz = tx * ny - ty * nx;
+      const r = chR[j];
+      let f = (r - r0) / (r1 - r0); f = f < 0 ? 0 : f > 1 ? 1 : f; f = f * f * (3 - 2 * f);
+      lr = cT.r + (cB.r - cT.r) * f; lg = cT.g + (cB.g - cT.g) * f; lb = cT.b + (cB.b - cT.b) * f;
+      for (let k = 0; k < K; k++) {
+        const ox = COS[k] * nx + SIN[k] * bx, oy = COS[k] * ny + SIN[k] * by, oz = COS[k] * nz + SIN[k] * bz;
+        const o = v * 3;
+        pos[o] = chX[j] + ox * r; pos[o + 1] = chY[j] + oy * r; pos[o + 2] = chZ[j] + oz * r;
+        nor[o] = ox; nor[o + 1] = oy; nor[o + 2] = oz;
+        col[o] = lr; col[o + 1] = lg; col[o + 2] = lb;
+        v++;
+      }
+    }
+    for (let j = 0; j < m - 1; j++) {
+      const ra = base + j * K, rb = ra + K;
+      for (let k = 0; k < K; k++) {
+        const k1 = (k + 1) % K;
+        const a = ra + k, b = ra + k1, c = rb + k, d = rb + k1;
+        idx[ii++] = a; idx[ii++] = b; idx[ii++] = c;
+        idx[ii++] = b; idx[ii++] = d; idx[ii++] = c;
+      }
+    }
+    // rounded cap at the tip
+    const lastRing = base + (m - 1) * K, rEnd = chR[m - 1], o = v * 3;
+    pos[o] = chX[m - 1] + tx * rEnd * 0.9; pos[o + 1] = chY[m - 1] + ty * rEnd * 0.9; pos[o + 2] = chZ[m - 1] + tz * rEnd * 0.9;
+    nor[o] = tx; nor[o + 1] = ty; nor[o + 2] = tz;
+    col[o] = lr; col[o + 1] = lg; col[o + 2] = lb;
+    for (let k = 0; k < K; k++) { idx[ii++] = lastRing + k; idx[ii++] = lastRing + (k + 1) % K; idx[ii++] = v; }
+    v++;
+  }
+  markRange(tubeGeo.attributes.position, v * 3);
+  markRange(tubeGeo.attributes.normal, v * 3);
+  markRange(tubeGeo.attributes.color, v * 3);
+  markRange(tubeGeo.index, ii);
+  tubeGeo.setDrawRange(0, ii);
+}
+
+const leafC1 = new THREE.Color(), leafC2 = new THREE.Color();
+function buildLeaves(D, kf) {
+  if (!P.leaves || P.leafDensity <= 0 || P.leafSize <= 0) { leafMesh.count = 0; return 0; }
+  const S = sim, N = S.nodeCount, par = S.parent, birth = S.birth, seed = seedInt();
+  const maxD = Math.round(P.leafTwig), dens = P.leafDensity, baseN = Math.floor(dens), extra = dens - baseN;
+  const perNode = (i) => baseN + (hash01(seed, i, 1) < extra ? 1 : 0);
+
+  let total = 0;
+  for (let i = 0; i < N; i++) if (vis[i] && par[i] >= 0 && tipDist[i] <= maxD) total += perNode(i);
+  ensureLeafCap(total);
+  const M = leafMesh.instanceMatrix.array, C = leafMesh.instanceColor.array;
+  leafC1.set(P.leafColor); leafC2.set(P.leafColor2);
+  const ang = P.leafAngle * DEG, droop = P.leafDroop, size = P.leafSize, varia = P.leafVariation;
+
+  let c = 0;
+  for (let i = 0; i < N; i++) {
+    if (!vis[i] || par[i] < 0 || tipDist[i] > maxD) continue;
+    const nL = perNode(i);
+    if (!nL) continue;
+    let g = (kf - birth[i] + 1) / 3;               // leaves swell in over ~3 iterations
+    g = g < 0 ? 0 : g > 1 ? 1 : g; g = g * g * (3 - 2 * g);
+    if (g < 0.01) continue;
+    const o = i * 3, p = par[i] * 3;
+    let dx = D[o] - D[p], dy = D[o + 1] - D[p + 1], dz = D[o + 2] - D[p + 2];
+    let l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (l < 1e-9) { dx = 0; dy = 1; dz = 0; } else { dx /= l; dy /= l; dz /= l; }
+    // basis perpendicular to the twig
+    let hx = 0, hy = 1, hz = 0;
+    if (Math.abs(dy) > 0.9) { hx = 1; hy = 0; }
+    let e1x = dy * hz - dz * hy, e1y = dz * hx - dx * hz, e1z = dx * hy - dy * hx;
+    l = Math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z) || 1; e1x /= l; e1y /= l; e1z /= l;
+    const e2x = dy * e1z - dz * e1y, e2y = dz * e1x - dx * e1z, e2z = dx * e1y - dy * e1x;
+
+    for (let j = 0; j < nL; j++) {
+      const h1 = hash01(seed, i, 10 + j * 5), h2 = hash01(seed, i, 11 + j * 5), h3 = hash01(seed, i, 12 + j * 5);
+      const h4 = hash01(seed, i, 13 + j * 5), h5 = hash01(seed, i, 14 + j * 5);
+      const phi = (h1 + j / nL) * Math.PI * 2;
+      const th = ang * (0.75 + 0.5 * h2);
+      const ct = Math.cos(th), st = Math.sin(th), cp = Math.cos(phi), sp = Math.sin(phi);
+      let ax = dx * ct + (e1x * cp + e2x * sp) * st;
+      let ay = dy * ct + (e1y * cp + e2y * sp) * st;
+      let az = dz * ct + (e1z * cp + e2z * sp) * st;
+      ay -= droop * (0.5 + h3);
+      l = Math.sqrt(ax * ax + ay * ay + az * az) || 1; ax /= l; ay /= l; az /= l;
+      // leaf frame: Z along the leaf, Y = face normal (kept facing up-ish), small random roll
+      let Xx = az, Xy = 0, Xz = -ax;
+      l = Math.sqrt(Xx * Xx + Xz * Xz);
+      if (l < 1e-4) { Xx = 1; Xz = 0; l = 1; }
+      Xx /= l; Xz /= l;
+      let Yx = ay * Xz - az * Xy, Yy = az * Xx - ax * Xz, Yz = ax * Xy - ay * Xx;
+      const roll = (h4 - 0.5) * 0.9, cr = Math.cos(roll), sr = Math.sin(roll);
+      const X2x = Xx * cr + Yx * sr, X2y = Xy * cr + Yy * sr, X2z = Xz * cr + Yz * sr;
+      const Y2x = Yx * cr - Xx * sr, Y2y = Yy * cr - Xy * sr, Y2z = Yz * cr - Xz * sr;
+      const s = size * (0.75 + 0.5 * h5) * g;
+      const mo = c * 16;
+      M[mo] = X2x * s; M[mo + 1] = X2y * s; M[mo + 2] = X2z * s; M[mo + 3] = 0;
+      M[mo + 4] = Y2x * s; M[mo + 5] = Y2y * s; M[mo + 6] = Y2z * s; M[mo + 7] = 0;
+      M[mo + 8] = ax * s; M[mo + 9] = ay * s; M[mo + 10] = az * s; M[mo + 11] = 0;
+      M[mo + 12] = D[o]; M[mo + 13] = D[o + 1]; M[mo + 14] = D[o + 2]; M[mo + 15] = 1;
+      const t = varia * hash01(seed, i, 60 + j);
+      C[c * 3] = leafC1.r + (leafC2.r - leafC1.r) * t;
+      C[c * 3 + 1] = leafC1.g + (leafC2.g - leafC1.g) * t;
+      C[c * 3 + 2] = leafC1.b + (leafC2.b - leafC1.b) * t;
+      c++;
+    }
+  }
+  leafMesh.count = c;
+  leafMesh.instanceMatrix.needsUpdate = true;
+  leafMesh.instanceColor.needsUpdate = true;
+  return c;
+}
+
+function buildFlowers(D, kf) {
+  if (!P.flowers || P.flowerShare <= 0 || P.flowerSize <= 0) { petalMesh.count = centreMesh.count = 0; return 0; }
+  const S = sim, N = S.nodeCount, par = S.parent, birth = S.birth, seed = seedInt();
+  const MP = petalMesh.instanceMatrix.array, MC = centreMesh.instanceMatrix.array;
+  let c = 0;
+  for (let i = 0; i < N; i++) {
+    if (!vis[i] || S.nKids[i] !== 0 || par[i] < 0) continue;      // only final tips of the grown plant
+    if (hash01(seed, i, 777) >= P.flowerShare) continue;
+    let g = (kf - birth[i] + 0.5) / 4;                              // bloom opens over ~4 iterations
+    g = g < 0 ? 0 : g > 1 ? 1 : g; g = g * g * (3 - 2 * g);
+    if (g < 0.02) continue;
+    const o = i * 3, p = par[i] * 3;
+    let dx = D[o] - D[p], dy = D[o + 1] - D[p + 1] + 0.7 * P.segLen, dz = D[o + 2] - D[p + 2];
+    let l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    const Yx = dx / l, Yy = dy / l, Yz = dz / l;
+    let hx = 1, hz = 0;
+    if (Math.abs(Yx) > 0.9) { hx = 0; hz = 1; }
+    // X = normalize(Y x h), Z = X x Y
+    let Xx = Yy * hz, Xy = Yz * hx - Yx * hz, Xz = -Yy * hx;
+    l = Math.sqrt(Xx * Xx + Xy * Xy + Xz * Xz) || 1; Xx /= l; Xy /= l; Xz /= l;
+    let Zx = Xy * Yz - Xz * Yy, Zy = Xz * Yx - Xx * Yz, Zz = Xx * Yy - Xy * Yx;
+    const spin = hash01(seed, i, 778) * Math.PI * 2, cs = Math.cos(spin), sn = Math.sin(spin);
+    const X2x = Xx * cs - Zx * sn, X2y = Xy * cs - Zy * sn, X2z = Xz * cs - Zz * sn;
+    const Z2x = Xx * sn + Zx * cs, Z2y = Xy * sn + Zy * cs, Z2z = Xz * sn + Zz * cs;
+    const s = P.flowerSize * (0.85 + 0.3 * hash01(seed, i, 779)) * g;
+    const mo = c * 16;
+    const e = [X2x * s, X2y * s, X2z * s, 0, Yx * s, Yy * s, Yz * s, 0, Z2x * s, Z2y * s, Z2z * s, 0,
+      D[o] + Yx * s * 0.1, D[o + 1] + Yy * s * 0.1, D[o + 2] + Yz * s * 0.1, 1];
+    for (let k = 0; k < 16; k++) { MP[mo + k] = e[k]; MC[mo + k] = e[k]; }
+    c++;
+  }
+  petalMesh.count = centreMesh.count = c;
+  petalMesh.instanceMatrix.needsUpdate = true;
+  centreMesh.instanceMatrix.needsUpdate = true;
+  return c;
+}
+
+function buildSkeleton(kf) {
+  skelGroup.visible = P.showSkeleton;
+  pointsMat.uniforms.uK.value = kf;
+  pointsMat.uniforms.uSize.value = P.skeletonDot;
+  if (!P.showSkeleton) return;
+  const S = sim, N = S.nodeCount, par = S.parent;
+  let k = 0;
+  for (let i = 0; i < N; i++) {
+    if (!vis[i]) continue;
+    const p = par[i];
+    if (p < 0) continue;
+    linePos[k++] = raw[p * 3]; linePos[k++] = raw[p * 3 + 1]; linePos[k++] = raw[p * 3 + 2];
+    linePos[k++] = raw[i * 3]; linePos[k++] = raw[i * 3 + 1]; linePos[k++] = raw[i * 3 + 2];
+  }
+  markRange(lineGeo.attributes.position, k);
+  lineGeo.setDrawRange(0, k / 3);
+}
+
+const infoEl = document.getElementById('info');
+function updateInfo() {
+  const S = sim, kf = stats.kf;
+  let left = 0;
+  for (let i = 0; i < S.count; i++) if (S.death[i] > kf) left++;
+  infoEl.textContent =
+    `Iteration ${Math.round(kf)} / ${S.iterations}\n` +
+    `Branch nodes ${stats.visCount} / ${S.nodeCount}   tips ${stats.tips}\n` +
+    `Attraction points left ${left} / ${S.count}\n` +
+    `Leaves ${stats.leaves}   flowers ${stats.flowers}\n` +
+    `Growth simulated in ${S.ms.toFixed(0)} ms`;
+}
+
+// =====================================================================
+//  Scene-level settings (pot, colours, light)
+// =====================================================================
+function applyScene() {
+  scene.background.set(P.background);
+  document.body.style.background = P.background;
+  potMat.color.set(P.potColor);
+  soilMat.color.set(P.soilColor);
+  petalMat.color.set(P.petalColor);
+  centreMat.color.set(P.centreColor);
+  potGroup.scale.setScalar(P.potSize);
+  plantGroup.position.y = SOIL_Y * P.potSize;
+  hemi.intensity = 1.9 * P.light;
+  key.intensity = 2.3 * P.light;
+  fill.intensity = 0.6 * P.light;
+  const a = P.lightAngle * DEG;
+  key.position.set(Math.cos(a) * 8, 10, Math.sin(a) * 8);
+}
+
+// =====================================================================
+//  Controls panel
+// =====================================================================
+let dirtySim = true, dirtyStage = true, dirtyScene = true, dirtyLeafGeo = false;
+let playing = false;
+
+const SIM_KEYS = new Set(['seed', 'crownShape', 'pointCount', 'crownSize', 'crownHeight', 'crownLift',
+  'influence', 'kill', 'segLen', 'maxIter', 'upPull', 'wiggle']);
+const SCENE_KEYS = new Set(['potSize', 'potColor', 'soilColor', 'background', 'light', 'lightAngle', 'petalColor', 'centreColor']);
+const LEAFGEO_KEYS = new Set(['leafWidth', 'leafThickness']);
+const NO_REBUILD = new Set(['playSeconds']);
+function onParam(k) {
+  if (NO_REBUILD.has(k)) return;
+  if (SIM_KEYS.has(k)) dirtySim = true;
+  else if (SCENE_KEYS.has(k)) dirtyScene = true;
+  else { if (LEAFGEO_KEYS.has(k)) dirtyLeafGeo = true; dirtyStage = true; }
+}
+
+const gui = new GUI({ title: 'Plant controls', width: 310 });
+const actions = {
+  randomSeed() { P.seed = Math.floor(Math.random() * 1000000); seedCtrl.updateDisplay(); dirtySim = true; },
+  copy() { copySettings(); },
+  play() { togglePlay(); },
+};
+
+const fSet = gui.addFolder('Seed & settings');
+const seedCtrl = fSet.add(P, 'seed').name('Seed').step(1);
+fSet.add(actions, 'randomSeed').name('Random seed');
+fSet.add(actions, 'copy').name('Copy settings');
+const pasteBox = document.createElement('div');
+pasteBox.className = 'paste-box';
+pasteBox.innerHTML = '<label>Paste settings JSON here:</label>' +
+  '<textarea spellcheck="false" placeholder="{ &quot;seed&quot;: 1234, ... }"></textarea>' +
+  '<button type="button">Apply pasted settings</button><div class="msg"></div>';
+fSet.$children.appendChild(pasteBox);
+const pasteArea = pasteBox.querySelector('textarea');
+const pasteMsg = pasteBox.querySelector('.msg');
+pasteBox.querySelector('button').addEventListener('click', () => {
+  let obj;
+  try { obj = JSON.parse(pasteArea.value); } catch (e) { pasteMsg.textContent = 'That is not valid JSON.'; return; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { pasteMsg.textContent = 'Expected a JSON object.'; return; }
+  const n = applySettings(obj);
+  pasteMsg.textContent = n ? `Applied ${n} settings.` : 'No known settings found.';
+});
+
+const fGrow = gui.addFolder('Growth playback');
+const growCtrl = fGrow.add(P, 'grow', 0, 1, 0.001).name('Grow (seed → mature)');
+const playCtrl = fGrow.add(actions, 'play').name('▶ Play');
+fGrow.add(P, 'playSeconds', 1, 30, 0.5).name('Play duration (s)');
+fGrow.add(P, 'showSkeleton').name('Show skeleton');
+fGrow.add(P, 'skeletonDot', 1, 12, 0.5).name('Skeleton dot size');
+
+const fCrown = gui.addFolder('Crown (attraction points)');
+fCrown.add(P, 'crownShape', SHAPES).name('Crown shape');
+fCrown.add(P, 'pointCount', 20, 3000, 10).name('Number of points');
+fCrown.add(P, 'crownSize', 0.4, 5, 0.05).name('Crown size');
+fCrown.add(P, 'crownHeight', 0.3, 5, 0.05).name('Crown height');
+fCrown.add(P, 'crownLift', 0, 4, 0.05).name('Bare trunk below crown');
+
+const fRule = gui.addFolder('Growth rules');
+fRule.add(P, 'influence', 0.1, 2.5, 0.01).name('Influence radius');
+fRule.add(P, 'kill', 0.02, 1, 0.005).name('Kill distance');
+fRule.add(P, 'segLen', 0.02, 0.3, 0.005).name('Segment length');
+fRule.add(P, 'maxIter', 5, 800, 1).name('Max iterations');
+fRule.add(P, 'upPull', 0, 1.5, 0.01).name('Upward pull');
+fRule.add(P, 'wiggle', 0, 1.5, 0.01).name('Wiggle');
+
+const fBr = gui.addFolder('Branches');
+fBr.add(P, 'pipeN', 2, 3, 0.01).name('Pipe exponent n');
+fBr.add(P, 'tipRadius', 0.002, 0.05, 0.0005).name('Twig thickness');
+fBr.add(P, 'smoothing', 0, 6, 1).name('Smooth branches');
+fBr.add(P, 'sides', 3, 16, 1).name('Branch roundness (sides)');
+fBr.addColor(P, 'barkColor').name('Bark colour');
+fBr.addColor(P, 'twigColor').name('Twig colour');
+
+const fLeaf = gui.addFolder('Leaves');
+fLeaf.add(P, 'leaves').name('Show leaves');
+fLeaf.add(P, 'leafSize', 0.02, 0.5, 0.005).name('Leaf size');
+fLeaf.add(P, 'leafWidth', 0.1, 1.2, 0.01).name('Leaf width');
+fLeaf.add(P, 'leafThickness', 0.02, 0.6, 0.01).name('Leaf thickness');
+fLeaf.add(P, 'leafTwig', 0, 25, 1).name('Leafy twig length (nodes)');
+fLeaf.add(P, 'leafDensity', 0, 4, 0.05).name('Leaves per node');
+fLeaf.add(P, 'leafAngle', 0, 100, 1).name('Leaf angle (°)');
+fLeaf.add(P, 'leafDroop', 0, 1.5, 0.01).name('Leaf droop');
+fLeaf.addColor(P, 'leafColor').name('Leaf colour');
+fLeaf.addColor(P, 'leafColor2').name('Leaf colour 2');
+fLeaf.add(P, 'leafVariation', 0, 1, 0.01).name('Colour variation');
+
+const fFlo = gui.addFolder('Flowers');
+fFlo.add(P, 'flowers').name('Show flowers');
+fFlo.add(P, 'flowerShare', 0, 1, 0.01).name('Share of tips with flowers');
+fFlo.add(P, 'flowerSize', 0.01, 0.4, 0.005).name('Flower size');
+fFlo.addColor(P, 'petalColor').name('Petal colour');
+fFlo.addColor(P, 'centreColor').name('Centre colour');
+
+const fScene = gui.addFolder('Pot & scene');
+fScene.add(P, 'potSize', 0.4, 2, 0.01).name('Pot size');
+fScene.addColor(P, 'potColor').name('Pot colour');
+fScene.addColor(P, 'soilColor').name('Soil colour');
+fScene.addColor(P, 'background').name('Background colour');
+fScene.add(P, 'light', 0, 2.5, 0.01).name('Light brightness');
+fScene.add(P, 'lightAngle', 0, 360, 1).name('Light direction (°)');
+
+fLeaf.close(); fFlo.close(); fScene.close();
+
+const ctrlByKey = new Map();
+for (const c of gui.controllersRecursive()) {
+  if (c.object !== P) continue;
+  ctrlByKey.set(c.property, c);
+  c.onChange(() => onParam(c.property));
+}
+
+function togglePlay() {
+  if (playing) { playing = false; playCtrl.name('▶ Play'); return; }
+  if (P.grow >= 0.999) P.grow = 0;
+  playing = true;
+  playCtrl.name('❚❚ Pause');
+  growCtrl.updateDisplay();
+  dirtyStage = true;
+}
+
+function exportSettings() {
+  const out = {};
+  for (const k of Object.keys(DEFAULTS)) {
+    const v = P[k];
+    out[k] = typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v;
+  }
+  return out;
+}
+async function copySettings() {
+  const json = JSON.stringify(exportSettings(), null, 1);
+  pasteArea.value = json;
+  try {
+    await navigator.clipboard.writeText(json);
+    pasteMsg.textContent = 'Copied to clipboard (also shown above).';
+  } catch (e) {
+    pasteArea.focus(); pasteArea.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    pasteMsg.textContent = ok ? 'Copied to clipboard.' : 'Select the text above and copy it.';
+  }
+}
+function applySettings(obj) {
+  let n = 0;
+  for (const k of Object.keys(DEFAULTS)) {
+    if (!(k in obj)) continue;
+    let v = obj[k];
+    const d = DEFAULTS[k];
+    if (typeof d === 'number') {
+      v = Number(v);
+      if (!Number.isFinite(v)) continue;
+      const c = ctrlByKey.get(k);
+      if (c && c._min !== undefined && c._max !== undefined) v = Math.min(c._max, Math.max(c._min, v));
+    } else if (typeof d === 'boolean') {
+      v = !!v;
+    } else if (k === 'crownShape') {
+      if (!Object.values(SHAPES).includes(v)) continue;
+    } else {
+      if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) continue;
+    }
+    P[k] = v; n++;
+  }
+  for (const c of gui.controllersRecursive()) c.updateDisplay();
+  dirtySim = dirtyStage = dirtyScene = dirtyLeafGeo = true;
+  return n;
+}
+
+// =====================================================================
+//  Main loop
+// =====================================================================
+// Keep the plant centred in the free area left of the control panel.
+function updateView() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const panel = gui.domElement.getBoundingClientRect().width || 0;
+  const off = w > 760 ? Math.min(panel, w * 0.35) : 0;
+  camera.aspect = (w + off) / h;
+  if (off > 0) camera.setViewOffset(w + off, h, off, 0, w, h); else camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', updateView);
+updateView();
+
+const clock = new THREE.Clock();
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (playing) {
+    P.grow = Math.min(1, P.grow + dt / P.playSeconds);
+    growCtrl.updateDisplay();
+    dirtyStage = true;
+    if (P.grow >= 1) { playing = false; playCtrl.name('▶ Play'); }
+  }
+  if (dirtySim) { runSim(); dirtySim = false; dirtyStage = true; }
+  if (dirtyLeafGeo) {
+    const old = leafGeo;
+    leafGeo = makeLeafGeometry(P.leafWidth, P.leafThickness);
+    leafMesh.geometry = leafGeo;
+    old.dispose();
+    dirtyLeafGeo = false;
+  }
+  if (dirtyScene) { applyScene(); dirtyScene = false; }
+  if (dirtyStage) { buildStage(); dirtyStage = false; }
+  controls.update();
+  renderer.render(scene, camera);
+}
+frame();
+</script>
+</body>
+</html>

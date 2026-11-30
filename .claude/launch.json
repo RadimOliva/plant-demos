@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "lab",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "Lab/serve.py",
+        "8741"
+      ],
+      "port": 8741
+    }
+  ]
+}

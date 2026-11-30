@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Raymarched Glow Plant</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f2a2d; font-family: system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  #fps { position: fixed; left: 10px; top: 10px; color: #d6f3ee; background: rgba(0,0,0,.35);
+         padding: 4px 8px; border-radius: 6px; font: 12px/1.3 ui-monospace, Consolas, monospace; pointer-events: none; }
+  #paste { position: fixed; left: 10px; bottom: 10px; width: 250px; background: rgba(8,24,27,.82); color: #d8eee9;
+           padding: 8px; border-radius: 8px; font-size: 12px; }
+  #paste textarea { width: 100%; box-sizing: border-box; height: 54px; background: #0b1c1f; color: #d8eee9;
+                    border: 1px solid #2b5257; border-radius: 4px; font: 11px ui-monospace, Consolas, monospace; resize: vertical; }
+  #paste button { margin-top: 4px; background: #2b5f63; color: #fff; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  #paste button:hover { background: #377a7f; }
+  #msg { margin-left: 6px; opacity: .8; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="fps">FPS --</div>
+<div id="paste">
+  <div>Paste settings JSON:</div>
+  <textarea id="pasteBox" spellcheck="false" placeholder='{"seed": 7, ...}'></textarea>
+  <button id="applyBtn">Apply settings</button><span id="msg"></span>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+
+const MAX_CAPS = 28, MAX_LEAVES = 18, MAX_MOTES = 80;
+
+// ---------------------------------------------------------------- parameters
+const DEFAULTS = {
+  seed: 7,
+  // stem & branches
+  stemHeight: 1.7, stemLean: 0.25, branchCount: 5, spread: 50, bend: 0.45,
+  branchLength: 0.75, thickness: 0.045, blend: 0.06,
+  // leaves
+  leafSize: 0.26, leafWidth: 0.42, leafThickness: 0.07, leafBend: 0.35, leafFold: 0.25, leafDroop: 0.35,
+  // flower
+  flowerSize: 1.0, petalCount: 7, petalLength: 0.42, petalWidth: 0.6, petalCup: 0.45, petalCurl: 0.3, centreSize: 0.08,
+  // glow
+  glow: 1.0, glowReach: 6.0,
+  // colours
+  stemColour: '#6e9f69', leafColour: '#5c9a5f', petalColour: '#ee86b6', petalTipColour: '#ffc4df',
+  centreColour: '#f6d46a', glowColour: '#78f2dc', potColour: '#c97a5a', soilColour: '#4a3328',
+  mistColour: '#17393e', moteColour: '#bff8ee', rimColour: '#9ff0ff', lightColour: '#fff0dc',
+  // light & atmosphere
+  lightAngle: 40, lightHeight: 55, lightStrength: 1.4, ambient: 0.55, shadowSoftness: 10, aoStrength: 1.0,
+  rimStrength: 0.55, mist: 0.05, wisps: 0.6, moteCount: 40, moteSize: 0.018, moteBrightness: 0.7, exposure: 1.1,
+  // growth & view
+  grow: 1.0, showSkeleton: false, renderScale: 0.75,
+};
+const P = structuredClone(DEFAULTS);
+
+// ---------------------------------------------------------------- rng
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------------------------------------------------------------- renderer / camera
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(P.renderScale);
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 100);
+camera.position.set(3.0, 1.7, 3.6);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.75, 0);
+controls.enableDamping = true;
+controls.minDistance = 1.2;
+controls.maxDistance = 12;
+controls.update();
+
+// ---------------------------------------------------------------- shader
+const vert = /* glsl */`
+varying vec2 vUv;
+void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+const frag = /* glsl */`
+precision highp float;
+#define MAX_CAPS ${MAX_CAPS}
+#define MAX_LEAVES ${MAX_LEAVES}
+#define MAX_MOTES ${MAX_MOTES}
+varying vec2 vUv;
+uniform mat4 uCamWorld; uniform mat4 uInvProj; uniform vec3 uCamPos; uniform float uTime;
+uniform vec4 uCapA[MAX_CAPS]; uniform vec4 uCapB[MAX_CAPS]; uniform int uCapCount;
+uniform vec4 uLeafC[MAX_LEAVES]; uniform mat3 uLeafR[MAX_LEAVES]; uniform int uLeafCount;
+uniform float uLeafWidth, uLeafBend, uLeafFold, uLeafThick;
+uniform vec3 uFlowerPos; uniform mat3 uFlowerR; uniform float uFlowerScale;
+uniform float uPetalCount, uPetalLen, uPetalWidth, uPetalCup, uPetalCurl, uOpen, uCentreSize;
+uniform float uBlend, uSeedF;
+uniform vec3 uBMin, uBMax;
+uniform vec3 uStemCol, uLeafCol, uPetalCol, uPetalTipCol, uCentreCol, uGlowCol, uPotCol, uSoilCol, uMistCol, uMoteCol, uRimCol, uLightCol;
+uniform float uGlow, uGlowReach;
+uniform vec3 uLightDir;
+uniform float uLightStrength, uAmbient, uShadowSoft, uAO, uRim, uMist, uWisps, uMoteBright, uMoteSize, uExposure;
+uniform int uMoteCount;
+
+float gPetal, gDs, gDl;
+float gBnd;   // 1 when the returned distance is only a conservative bound (bounding volume)
+
+float hash11(float n){ return fract(sin(n*127.1 + 311.7) * 43758.5453); }
+float smin(float a, float b, float k){
+  if(k < 1e-4) return min(a,b);
+  float h = clamp(0.5 + 0.5*(b-a)/k, 0., 1.);
+  return mix(b, a, h) - k*h*(1.-h);
+}
+float sdCap(vec3 p, vec4 A, vec4 B){
+  vec3 pa = p - A.xyz, ba = B.xyz - A.xyz;
+  float h = clamp(dot(pa,ba) / max(dot(ba,ba), 1e-8), 0., 1.);
+  return length(pa - ba*h) - mix(A.w, B.w, h);
+}
+float sdEll(vec3 p, vec3 r){
+  float k0 = length(p/r); float k1 = length(p/(r*r));
+  return k0*(k0-1.) / max(k1, 1e-6);
+}
+float sdCappedCone(vec3 p, float h, float r1, float r2){
+  vec2 q = vec2(length(p.xz), p.y);
+  vec2 k1 = vec2(r2, h);
+  vec2 k2 = vec2(r2 - r1, 2.0*h);
+  vec2 ca = vec2(q.x - min(q.x, (q.y < 0.0) ? r1 : r2), abs(q.y) - h);
+  vec2 cb = q - k1 + k2*clamp(dot(k1 - q, k2)/dot(k2,k2), 0.0, 1.0);
+  float s = (cb.x < 0.0 && ca.y < 0.0) ? -1.0 : 1.0;
+  return s*sqrt(min(dot(ca,ca), dot(cb,cb)));
+}
+
+// --- leaf: flattened, bent, folded ellipsoid in its own frame (x = along leaf, y = normal, z = width)
+float gLeafBnd;
+float sdLeaf(vec3 p, int i){
+  vec4 c = uLeafC[i]; float L = c.w;
+  vec3 dp = p - c.xyz;
+  float bs = length(dp) - L*1.35;
+  gLeafBnd = 1.;
+  if(bs > 0.05) return bs;
+  gLeafBnd = 0.;
+  vec3 q = uLeafR[i]*dp;
+  float u = clamp(q.x/L, -1., 1.); float s01 = u*0.5 + 0.5;
+  q.y += uLeafBend*L*s01*s01;       // tip droops
+  q.y -= uLeafFold*abs(q.z);        // V fold along the midrib
+  float w = mix(1.15, 0.6, s01);    // broad base, pointed tip
+  q.z /= w;
+  float d = sdEll(q, vec3(L, max(L*uLeafThick, 0.004), L*uLeafWidth));
+  return d*0.6*min(w, 1.);
+}
+
+// --- one petal in the flower's local frame, sector id
+float petalD(vec3 q, float id){
+  id = mod(id, uPetalCount);
+  float h = hash11(id*7.13 + uSeedF);
+  float len = uPetalLen*(0.85 + 0.3*h);
+  float tilt = mix(1.38, uPetalCup, uOpen) + (h - 0.5)*0.15*uOpen;
+  float ang = id*6.2831853/uPetalCount;
+  float ca = cos(ang), sa = sin(ang);
+  vec3 s = vec3(ca*q.x + sa*q.z, q.y, -sa*q.x + ca*q.z);
+  float ct = cos(tilt), st = sin(tilt);
+  vec3 t = vec3(ct*s.x + st*s.y, -st*s.x + ct*s.y, s.z);
+  t.x -= len*0.5 + 0.03;
+  float u = clamp(t.x/(len*0.5), -1., 1.); float s01 = u*0.5 + 0.5;
+  t.y += uPetalCurl*len*s01*s01*uOpen;   // tips curl outward when open
+  t.y -= 0.25*abs(t.z);                  // slight cupping across the petal
+  float w = mix(0.5, 1.1, s01);
+  t.z /= w;
+  float d = sdEll(t, vec3(len*0.5, 0.012 + 0.02*len, uPetalWidth*len*0.5));
+  return d*0.65*min(w, 1.);
+}
+float sdFlower(vec3 p, out float dc, out float bnd){
+  float S = max(uFlowerScale, 1e-3);
+  vec3 dp = p - uFlowerPos;
+  float bs = length(dp) - S*(uPetalLen*1.4 + 0.15);
+  bnd = 1.;
+  if(bs > 0.05){ dc = bs; return bs; }
+  bnd = 0.;
+  vec3 q = (uFlowerR*dp)/S;
+  // polar domain repetition around the flower axis (+ the neighbouring sector)
+  float sector = 6.2831853/uPetalCount;
+  float a = atan(q.z, q.x);
+  float id = floor(a/sector + 0.5);
+  float fa = a/sector - id;
+  float d = min(petalD(q, id), petalD(q, id + (fa > 0. ? 1. : -1.)));
+  dc = sdEll(q - vec3(0., 0.025, 0.), vec3(uCentreSize, uCentreSize*0.7, uCentreSize))*S;
+  return d*S;
+}
+
+vec2 mapPlant(vec3 p){
+  vec3 bc = (uBMin + uBMax)*0.5, bh = (uBMax - uBMin)*0.5;
+  vec3 qb = abs(p - bc) - bh;
+  float db = length(max(qb, 0.)) + min(max(qb.x, max(qb.y, qb.z)), 0.);
+  // smooth proxy for "distance to the petals" used by the glow (a disc-sized sphere around the flower)
+  float fProxy = length(p - uFlowerPos) - uFlowerScale*(uPetalLen*0.8 + 0.05);
+  if(db > 0.1){ gPetal = max(db, fProxy); gDs = db; gDl = db; gBnd = 1.; return vec2(db, 0.); }
+  // stem segments (first 4 caps) are unioned with plain min so the stem has no knots;
+  // each branch (3 caps) is unioned the same way, then smooth-blended into the plant
+  float ds = 1e3, br = 1e3;
+  for(int i = 0; i < MAX_CAPS; i++){
+    if(i >= uCapCount) break;
+    float dcap = sdCap(p, uCapA[i], uCapB[i]);
+    if(i < 4){ ds = min(ds, dcap); }
+    else {
+      br = min(br, dcap);
+      if(int(mod(float(i - 4), 3.)) == 2){ ds = smin(ds, br, uBlend); br = 1e3; }
+    }
+  }
+  float dl = 1e3, dlB = 0.;
+  for(int i = 0; i < MAX_LEAVES; i++){
+    if(i >= uLeafCount) break;
+    float d1 = sdLeaf(p, i);
+    if(d1 < dl){ dl = d1; dlB = gLeafBnd; }
+  }
+  float dc, fB; float dp = sdFlower(p, dc, fB);
+  gDs = ds; gDl = dl; gPetal = max(min(dp, dc), fProxy);
+  float d = smin(ds, dl, uBlend*0.6);
+  d = smin(d, dc, uBlend*0.8);
+  float m = dl < ds ? 2. : 1.;
+  if(dc < min(ds, dl)) m = 4.;
+  if(dp < d){ d = dp; m = 3.; }
+  gBnd = (m > 1.5 && m < 2.5) ? dlB : (m > 2.5 ? fB : 0.);
+  return vec2(d, m);
+}
+
+vec2 mapPot(vec3 p){
+  vec3 q = p - vec3(0., -0.47, 0.);
+  float outer = sdCappedCone(q, 0.43, 0.40, 0.58);
+  float inner = sdCappedCone(q - vec3(0., 0.06, 0.), 0.43, 0.34, 0.52);
+  float body = max(outer, -inner);
+  vec3 r = p - vec3(0., -0.02, 0.);
+  vec2 dd = vec2(length(r.xz) - 0.63, abs(r.y) - 0.07);
+  float rim = min(max(dd.x, dd.y), 0.) + length(max(dd, 0.)) - 0.025;
+  rim = max(rim, -(length(p.xz) - 0.53));
+  float pot = smin(body, rim, 0.03);
+  vec2 sd = vec2(length(p.xz) - 0.54, abs(p.y + 0.1) - 0.04);
+  float soil = min(max(sd.x, sd.y), 0.) + length(max(sd, 0.));
+  vec2 res = vec2(pot, 5.);
+  if(soil < res.x) res = vec2(soil, 6.);
+  return res;
+}
+
+vec2 map(vec3 p){
+  vec2 r = mapPlant(p);
+  vec2 pt = mapPot(p); if(pt.x < r.x){ r = pt; gBnd = 0.; }
+  float g = p.y + 0.9; if(g < r.x){ r = vec2(g, 7.); gBnd = 0.; }
+  return r;
+}
+
+vec3 calcN(vec3 p){
+  const vec2 k = vec2(1., -1.); float e = 0.0008;
+  return normalize(k.xyy*map(p + k.xyy*e).x + k.yyx*map(p + k.yyx*e).x +
+                   k.yxy*map(p + k.yxy*e).x + k.xxx*map(p + k.xxx*e).x);
+}
+float softShadow(vec3 ro, vec3 rd, float k){
+  float res = 1., t = 0.02;
+  for(int i = 0; i < 48; i++){
+    float h = map(ro + rd*t).x;
+    if(gBnd < 0.5) res = min(res, k*h/t);   // bounds would cast fake penumbra
+    t += clamp(h, 0.015, 0.25);
+    if(res < 0.002 || t > 8.) break;
+  }
+  return clamp(res, 0., 1.);
+}
+float calcAO(vec3 p, vec3 n){
+  float occ = 0., sca = 1.;
+  for(int i = 0; i < 5; i++){
+    float h = 0.01 + 0.07*float(i);
+    float dd = map(p + n*h).x;
+    if(gBnd > 0.5) dd = h;
+    occ += (h - dd)*sca;
+    sca *= 0.8;
+  }
+  return clamp(1. - 2.5*occ, 0., 1.);
+}
+
+float vnoise(vec3 p){
+  vec3 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f);
+  float n = i.x + i.y*57. + i.z*113.;
+  return mix(mix(mix(hash11(n), hash11(n+1.), f.x), mix(hash11(n+57.), hash11(n+58.), f.x), f.y),
+             mix(mix(hash11(n+113.), hash11(n+114.), f.x), mix(hash11(n+170.), hash11(n+171.), f.x), f.y), f.z);
+}
+vec3 bgCol(vec3 rd){
+  float hz = exp(-abs(rd.y - 0.02)*3.5);
+  vec3 c = uMistCol*(0.45 + 0.8*hz);
+  vec3 np = rd*2.2 + vec3(uTime*0.03, 0., uTime*0.015);
+  float n = vnoise(np)*0.55 + vnoise(np*2.1)*0.3 + vnoise(np*4.3)*0.15;
+  c += uMistCol*1.2*uWisps*smoothstep(0.35, 0.85, n)*(0.3 + 0.7*hz);
+  return c;
+}
+
+void main(){
+  vec2 ndc = vUv*2. - 1.;
+  vec4 v = uInvProj*vec4(ndc, 1., 1.); v.xyz /= v.w;
+  vec3 rd = normalize((uCamWorld*vec4(v.xyz, 0.)).xyz);
+  vec3 ro = uCamPos;
+
+  float t = 0., glow = 0.; vec2 h = vec2(1e3, 0.); bool hit = false;
+  for(int i = 0; i < 180; i++){
+    vec3 p = ro + rd*t;
+    h = map(p);
+    glow += exp(-max(gPetal, 0.)*uGlowReach)*clamp(h.x, 0.003, 0.15);
+    if(abs(h.x) < 0.0006*t + 0.0004){ hit = true; break; }
+    t += h.x*0.85;
+    if(t > 40.) break;
+  }
+
+  vec3 bg = bgCol(rd);
+  vec3 col = bg;
+  if(hit){
+    vec3 p = ro + rd*t;
+    vec3 n = calcN(p);
+    map(p);   // refresh stem/leaf distances for the colour blend
+    float m = h.y;
+    vec3 base; float emiss = 0.;
+    if(m < 2.5){
+      base = mix(uStemCol, uLeafCol, smoothstep(-0.015, 0.015, gDs - gDl));
+    } else if(m < 3.5){
+      vec3 q = (uFlowerR*(p - uFlowerPos))/max(uFlowerScale, 1e-3);
+      float r = length(q)/(uPetalLen + 0.05);
+      base = mix(uPetalCol, uPetalTipCol, smoothstep(0.25, 1.0, r));
+      emiss = 0.25 + 0.6*smoothstep(0.3, 1.1, r);
+    } else if(m < 4.5){ base = uCentreCol; emiss = 0.5; }
+    else if(m < 5.5){ base = uPotCol; }
+    else if(m < 6.5){ base = uSoilCol; }
+    else { base = uMistCol*0.9; }
+
+    vec3 L = normalize(uLightDir);
+    float wrap = 0.35;
+    float dif = clamp((dot(n, L) + wrap)/(1. + wrap), 0., 1.);
+    float sh = dif > 0.001 ? softShadow(p + n*0.004, L, uShadowSoft) : 0.;
+    float ao = mix(1., calcAO(p, n), uAO);
+    vec3 sky = uMistCol*2.2 + 0.06;
+    vec3 lit = uLightCol*uLightStrength*dif*sh + sky*uAmbient*(0.55 + 0.45*n.y)*ao;
+    lit += uMistCol*0.5*uAmbient*clamp(-n.y, 0., 1.)*ao;
+    col = base*lit;
+    float fres = pow(1. - clamp(dot(n, -rd), 0., 1.), 3.);
+    col += uRimCol*uRim*fres*ao*(m < 6.5 ? 1. : 0.1);
+    vec3 hv = normalize(L - rd);
+    col += uLightCol*uLightStrength*0.05*pow(clamp(dot(n, hv), 0., 1.), 16.)*sh;
+    if(m > 2.5 && m < 4.5){
+      col += base*uLightCol*uLightStrength*0.2*clamp(dot(rd, L)*0.5 + 0.5, 0., 1.);
+      col += uGlowCol*uGlow*emiss*0.35;
+    }
+    float fogT = 1. - exp(-max(t - 3., 0.)*uMist);
+    if(m > 6.5) fogT = max(fogT, smoothstep(1.4, 6., length(p.xz)));
+    col = mix(col, bg, fogT);
+  }
+  col += uGlowCol*glow*uGlow*0.9;
+
+  // floating motes
+  float tEnd = hit ? t : 1e3;
+  for(int i = 0; i < MAX_MOTES; i++){
+    if(i >= uMoteCount) break;
+    float fi = float(i);
+    vec3 hp = vec3(hash11(fi*3.1 + 1.), hash11(fi*5.7 + 2.), hash11(fi*9.3 + 3.));
+    vec3 mp = (hp - 0.5)*vec3(7., 4., 7.) + vec3(0., 1., 0.);
+    mp.y = mod(mp.y + 1. + uTime*(0.04 + 0.06*hp.x), 4.) - 1.;
+    mp.x += sin(uTime*0.3 + fi)*0.15; mp.z += cos(uTime*0.27 + fi*1.3)*0.15;
+    float tt = dot(mp - ro, rd);
+    if(tt < 0. || tt > tEnd) continue;
+    float d = length(ro + rd*tt - mp);
+    float sz = uMoteSize*(0.6 + 0.8*hp.z) + tt*0.0015;
+    float tw = 0.6 + 0.4*sin(uTime*(1. + hp.y*2.) + fi*2.);
+    col += uMoteCol*uMoteBright*tw*exp(-d*d/(sz*sz))*0.6*exp(-tt*0.05);
+  }
+
+  col *= uExposure;
+  col = col/(1. + col*0.3);
+  col *= 1. - 0.25*dot(ndc*0.7, ndc*0.7);
+  col = pow(max(col, 0.), vec3(1./2.2));
+  gl_FragColor = vec4(col, 1.);
+}`;
+
+const arr4 = n => Array.from({ length: n }, () => new THREE.Vector4());
+const U = {
+  uCamWorld: { value: new THREE.Matrix4() }, uInvProj: { value: new THREE.Matrix4() },
+  uCamPos: { value: new THREE.Vector3() }, uTime: { value: 0 },
+  uCapA: { value: arr4(MAX_CAPS) }, uCapB: { value: arr4(MAX_CAPS) }, uCapCount: { value: 0 },
+  uLeafC: { value: arr4(MAX_LEAVES) }, uLeafR: { value: Array.from({ length: MAX_LEAVES }, () => new THREE.Matrix3()) },
+  uLeafCount: { value: 0 },
+  uLeafWidth: { value: 0 }, uLeafBend: { value: 0 }, uLeafFold: { value: 0 }, uLeafThick: { value: 0 },
+  uFlowerPos: { value: new THREE.Vector3() }, uFlowerR: { value: new THREE.Matrix3() }, uFlowerScale: { value: 1 },
+  uPetalCount: { value: 7 }, uPetalLen: { value: 0 }, uPetalWidth: { value: 0 }, uPetalCup: { value: 0 },
+  uPetalCurl: { value: 0 }, uOpen: { value: 1 }, uCentreSize: { value: 0 },
+  uBlend: { value: 0 }, uSeedF: { value: 0 },
+  uBMin: { value: new THREE.Vector3() }, uBMax: { value: new THREE.Vector3() },
+  uGlow: { value: 1 }, uGlowReach: { value: 6 }, uLightDir: { value: new THREE.Vector3(1, 1, 1) },
+  uLightStrength: { value: 1 }, uAmbient: { value: 0.5 }, uShadowSoft: { value: 10 }, uAO: { value: 1 },
+  uRim: { value: 0.5 }, uMist: { value: 0.05 }, uWisps: { value: 0.5 }, uMoteBright: { value: 0.6 },
+  uMoteSize: { value: 0.02 }, uExposure: { value: 1 }, uMoteCount: { value: 40 },
+};
+const colourMap = {
+  uStemCol: 'stemColour', uLeafCol: 'leafColour', uPetalCol: 'petalColour', uPetalTipCol: 'petalTipColour',
+  uCentreCol: 'centreColour', uGlowCol: 'glowColour', uPotCol: 'potColour', uSoilCol: 'soilColour',
+  uMistCol: 'mistColour', uMoteCol: 'moteColour', uRimCol: 'rimColour', uLightCol: 'lightColour',
+};
+for (const k in colourMap) U[k] = { value: new THREE.Color() };
+
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2),
+  new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: U, depthTest: false, depthWrite: false }));
+quad.frustumCulled = false;
+quad.renderOrder = -1;
+scene.add(quad);
+
+// ---------------------------------------------------------------- skeleton overlay
+const skelLines = new THREE.LineSegments(new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0xffee88, depthTest: false, transparent: true, opacity: 0.9 }));
+const skelPts = new THREE.Points(new THREE.BufferGeometry(),
+  new THREE.PointsMaterial({ color: 0xff6688, size: 6, sizeAttenuation: false, depthTest: false, transparent: true }));
+skelLines.renderOrder = skelPts.renderOrder = 2;
+skelLines.frustumCulled = skelPts.frustumCulled = false;
+scene.add(skelLines, skelPts);
+
+// ---------------------------------------------------------------- plant structure (JS side)
+const TAU = Math.PI * 2;
+const ease = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const dirFrom = (e, az) => V(Math.sin(e) * Math.cos(az), Math.cos(e), Math.sin(e) * Math.sin(az));
+
+function frameRows(X, upHint, roll = 0) {
+  X = X.clone().normalize();
+  let Z = V().crossVectors(X, upHint);
+  if (Z.lengthSq() < 1e-6) Z = V().crossVectors(X, V(1, 0, 0));
+  Z.normalize();
+  let Y = V().crossVectors(Z, X).normalize();
+  if (roll) {
+    const c = Math.cos(roll), s = Math.sin(roll);
+    const Y2 = Y.clone().multiplyScalar(c).addScaledVector(Z, s);
+    Z = Z.clone().multiplyScalar(c).addScaledVector(Y, -s);
+    Y = Y2;
+  }
+  return [X, Y, Z];
+}
+
+function build() {
+  const rng = mulberry32(Math.floor(P.seed) >>> 0);
+  const g = P.grow;
+  const caps = [], leaves = [];
+  const lines = [], pts = [];
+  const bmin = V(1e9, 1e9, 1e9), bmax = V(-1e9, -1e9, -1e9);
+  const grow = (p, r) => { bmin.min(V(p.x - r, p.y - r, p.z - r)); bmax.max(V(p.x + r, p.y + r, p.z + r)); };
+
+  // stem
+  const base = V(0, -0.06, 0);
+  const stemG = ease(g / 0.7);
+  const L = P.stemHeight * (0.06 + 0.94 * stemG);
+  const leanAz = rng() * TAU, leanAmt = P.stemLean * (0.6 + 0.8 * rng());
+  const wobAz = rng() * TAU, wob = 0.08 * rng();
+  const leanDir = V(Math.cos(leanAz), 0, Math.sin(leanAz));
+  const wobDir = V(Math.cos(wobAz), 0, Math.sin(wobAz));
+  const thickG = 0.35 + 0.65 * ease(g / 0.6);
+  const stemPt = t => base.clone().add(V(0, L * t, 0))
+    .addScaledVector(leanDir, leanAmt * L * 0.5 * t * t)
+    .addScaledVector(wobDir, wob * L * Math.sin(t * Math.PI));
+  const stemR = t => P.thickness * thickG * (1 - 0.5 * t);
+  const stemTan = t => stemPt(Math.min(t + 0.01, 1)).sub(stemPt(Math.max(t - 0.01, 0))).normalize();
+  const NS = 4;
+  for (let i = 0; i < NS; i++) {
+    const t0 = i / NS, t1 = (i + 1) / NS;
+    caps.push([stemPt(t0), stemR(t0), stemPt(t1), stemR(t1)]);
+  }
+
+  const addLeaf = (attach, dir, size, roll) => {
+    if (size < 0.004) return;
+    const [X, Y, Z] = frameRows(dir, V(0, 1, 0), roll);
+    const c = attach.clone().addScaledVector(X, size);
+    leaves.push({ c, size, m: new THREE.Matrix3().set(X.x, X.y, X.z, Y.x, Y.y, Y.z, Z.x, Z.y, Z.z) });
+    grow(c, size * 1.4);
+    lines.push(attach, attach.clone().addScaledVector(X, size * 2));
+    pts.push(c);
+  };
+
+  // basal leaves
+  for (let k = 0; k < 2; k++) {
+    const az = leanAz + Math.PI * 0.5 + k * Math.PI + (rng() - 0.5) * 0.5;
+    const sz = P.leafSize * (0.8 + 0.3 * rng()) * ease((g - 0.05) / 0.35);
+    const roll = (rng() - 0.5) * 0.6;
+    const e = THREE.MathUtils.lerp(1.0, Math.PI / 2, P.leafDroop);
+    addLeaf(stemPt(0.08), dirFrom(e, az), sz, roll);
+  }
+
+  // branches
+  const n = Math.round(P.branchCount);
+  const azOff = rng() * TAU;
+  const spread = THREE.MathUtils.degToRad(P.spread);
+  for (let i = 0; i < n; i++) {
+    // draw every random number up front so the plant only depends on the seed
+    const rT = rng(), rAz = rng(), rE = rng(), rL = rng(), rLeaf1 = rng(), rLeaf2 = rng(), rRoll1 = rng(), rRoll2 = rng(), rSide = rng();
+    const tA = THREE.MathUtils.clamp(0.22 + 0.6 * (i + 0.5) / n + (rT - 0.5) * 0.25 / n, 0.12, 0.9);
+    const birth = 0.12 + 0.5 * tA;
+    const bg = ease((g - birth) / 0.3);
+    if (bg <= 0.001) continue;
+    const az = azOff + i * 2.39996 + (rAz - 0.5) * 0.6;
+    const e0 = spread * (0.85 + 0.3 * rE) * (1.15 - 0.3 * tA);
+    const len = P.branchLength * (1.15 - 0.55 * tA) * (0.8 + 0.4 * rL) * bg;
+    const r0 = stemR(tA) * 0.75, r1 = r0 * 0.4;
+    let p = stemPt(tA);
+    const joints = [p.clone()];
+    let eLast = e0;
+    for (let k = 0; k < 3; k++) {
+      const e = e0 + P.bend * 0.9 * (k / 2);
+      eLast = e;
+      const q = p.clone().addScaledVector(dirFrom(e, az), len / 3);
+      caps.push([p, THREE.MathUtils.lerp(r0, r1, k / 3), q, THREE.MathUtils.lerp(r0, r1, (k + 1) / 3)]);
+      p = q; joints.push(q.clone());
+    }
+    const leafG = ease((g - birth - 0.08) / 0.35);
+    const eLeaf = THREE.MathUtils.lerp(eLast, Math.PI / 2, P.leafDroop);
+    addLeaf(joints[3], dirFrom(eLeaf, az), P.leafSize * (0.85 + 0.3 * rLeaf1) * leafG, (rRoll1 - 0.5) * 0.7);
+    const side = rSide < 0.5 ? -1 : 1;
+    const eSide = THREE.MathUtils.lerp(1.1, Math.PI / 2, P.leafDroop);
+    addLeaf(joints[1], dirFrom(eSide, az + side * 1.3), P.leafSize * 0.7 * (0.85 + 0.3 * rLeaf2) * leafG, (rRoll2 - 0.5) * 0.7);
+  }
+
+  // flower at the stem tip
+  const top = stemPt(1), tan = stemTan(0.98);
+  const flowerG = ease((g - 0.5) / 0.4);
+  const S = P.flowerSize * (0.4 + 0.6 * flowerG);
+  const fY = tan;
+  let fX = V().crossVectors(fY, V(0, 0, 1)); if (fX.lengthSq() < 1e-6) fX = V(1, 0, 0); fX.normalize();
+  const fZ = V().crossVectors(fX, fY).normalize();
+  U.uFlowerR.value.set(fX.x, fX.y, fX.z, fY.x, fY.y, fY.z, fZ.x, fZ.y, fZ.z);
+  U.uFlowerPos.value.copy(top);
+  U.uFlowerScale.value = S;
+  U.uOpen.value = ease((g - 0.6) / 0.4);
+  grow(top, S * (P.petalLength * 1.4 + 0.15));
+  pts.push(top);
+  lines.push(top, top.clone().addScaledVector(fY, S * 0.3));
+
+  // upload capsules
+  for (let i = 0; i < MAX_CAPS; i++) {
+    const c = caps[i];
+    if (c) {
+      U.uCapA.value[i].set(c[0].x, c[0].y, c[0].z, c[1]);
+      U.uCapB.value[i].set(c[2].x, c[2].y, c[2].z, c[3]);
+      grow(c[0], c[1]); grow(c[2], c[3]);
+      lines.push(c[0], c[2]); pts.push(c[0], c[2]);
+    } else { U.uCapA.value[i].set(0, -50, 0, 0); U.uCapB.value[i].set(0, -50, 0, 0); }
+  }
+  U.uCapCount.value = Math.min(caps.length, MAX_CAPS);
+  for (let i = 0; i < MAX_LEAVES; i++) {
+    const l = leaves[i];
+    if (l) { U.uLeafC.value[i].set(l.c.x, l.c.y, l.c.z, l.size); U.uLeafR.value[i].copy(l.m); }
+    else U.uLeafC.value[i].set(0, -50, 0, 0);
+  }
+  U.uLeafCount.value = Math.min(leaves.length, MAX_LEAVES);
+  const margin = P.blend + 0.05;
+  U.uBMin.value.copy(bmin).subScalar(margin);
+  U.uBMax.value.copy(bmax).addScalar(margin);
+  U.uSeedF.value = rng() * 100;
+
+  skelLines.geometry.setFromPoints(lines);
+  skelPts.geometry.setFromPoints(pts);
+}
+
+function applyUniforms() {
+  U.uLeafWidth.value = P.leafWidth; U.uLeafBend.value = P.leafBend; U.uLeafFold.value = P.leafFold;
+  U.uLeafThick.value = P.leafThickness;
+  U.uPetalCount.value = Math.round(P.petalCount); U.uPetalLen.value = P.petalLength; U.uPetalWidth.value = P.petalWidth;
+  U.uPetalCup.value = P.petalCup; U.uPetalCurl.value = P.petalCurl; U.uCentreSize.value = P.centreSize;
+  U.uBlend.value = P.blend * (0.4 + 0.6 * ease(P.grow / 0.5));
+  U.uGlow.value = P.glow; U.uGlowReach.value = P.glowReach;
+  const az = THREE.MathUtils.degToRad(P.lightAngle), el = THREE.MathUtils.degToRad(P.lightHeight);
+  U.uLightDir.value.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az));
+  U.uLightStrength.value = P.lightStrength; U.uAmbient.value = P.ambient; U.uShadowSoft.value = P.shadowSoftness;
+  U.uAO.value = P.aoStrength; U.uRim.value = P.rimStrength; U.uMist.value = P.mist; U.uWisps.value = P.wisps;
+  U.uMoteCount.value = Math.round(P.moteCount); U.uMoteSize.value = P.moteSize; U.uMoteBright.value = P.moteBrightness;
+  U.uExposure.value = P.exposure;
+  for (const k in colourMap) U[k].value.set(P[colourMap[k]]);
+  skelLines.visible = skelPts.visible = P.showSkeleton;
+  renderer.setPixelRatio(P.renderScale);
+}
+function update() { build(); applyUniforms(); }
+
+// ---------------------------------------------------------------- GUI
+const gui = new GUI({ title: 'Glow plant' });
+const actions = {
+  randomSeed() { P.seed = Math.floor(Math.random() * 100000); refreshGui(); update(); },
+  play() { playing = !playing; if (playing && P.grow >= 1) P.grow = 0; playCtrl.name(playing ? 'Pause' : 'Play growth'); },
+  copySettings() {
+    const txt = JSON.stringify(P, null, 1);
+    const box = document.getElementById('pasteBox');
+    const done = () => flash('Copied!');
+    if (navigator.clipboard && window.isSecureContext !== false) {
+      navigator.clipboard.writeText(txt).then(done, () => { box.value = txt; box.select(); document.execCommand('copy'); done(); });
+    } else { box.value = txt; box.select(); document.execCommand('copy'); done(); }
+  },
+  reset() { Object.assign(P, structuredClone(DEFAULTS)); refreshGui(); update(); },
+};
+let playing = false;
+
+const fSeed = gui.addFolder('Seed & settings');
+fSeed.add(P, 'seed').step(1).name('Seed number').onChange(update);
+fSeed.add(actions, 'randomSeed').name('Random seed');
+fSeed.add(actions, 'copySettings').name('Copy settings');
+fSeed.add(actions, 'reset').name('Reset to defaults');
+
+const fGrow = gui.addFolder('Growth');
+fGrow.add(P, 'grow', 0, 1, 0.001).name('Grow').listen().onChange(update);
+const playCtrl = fGrow.add(actions, 'play').name('Play growth');
+fGrow.add(P, 'showSkeleton').name('Show skeleton').onChange(update);
+
+const fStem = gui.addFolder('Stem & branches');
+fStem.add(P, 'stemHeight', 0.6, 3, 0.01).name('Stem height').onChange(update);
+fStem.add(P, 'stemLean', 0, 0.8, 0.01).name('Stem lean').onChange(update);
+fStem.add(P, 'branchCount', 0, 8, 1).name('Branch count').onChange(update);
+fStem.add(P, 'spread', 5, 85, 1).name('Spread angle (°)').onChange(update);
+fStem.add(P, 'bend', -0.8, 1.2, 0.01).name('Branch bend').onChange(update);
+fStem.add(P, 'branchLength', 0.2, 1.6, 0.01).name('Branch length').onChange(update);
+fStem.add(P, 'thickness', 0.015, 0.1, 0.001).name('Thickness').onChange(update);
+fStem.add(P, 'blend', 0, 0.2, 0.001).name('Smooth blend').onChange(update);
+
+const fLeaf = gui.addFolder('Leaves');
+fLeaf.add(P, 'leafSize', 0.05, 0.5, 0.005).name('Leaf size').onChange(update);
+fLeaf.add(P, 'leafWidth', 0.15, 0.8, 0.01).name('Leaf width').onChange(update);
+fLeaf.add(P, 'leafThickness', 0.02, 0.2, 0.005).name('Leaf thickness').onChange(update);
+fLeaf.add(P, 'leafBend', -0.5, 1, 0.01).name('Leaf bend').onChange(update);
+fLeaf.add(P, 'leafFold', 0, 0.8, 0.01).name('Midrib fold').onChange(update);
+fLeaf.add(P, 'leafDroop', 0, 1, 0.01).name('Leaf droop').onChange(update);
+
+const fFlower = gui.addFolder('Flower');
+fFlower.add(P, 'flowerSize', 0.3, 2, 0.01).name('Flower size').onChange(update);
+fFlower.add(P, 'petalCount', 3, 14, 1).name('Petal count').onChange(update);
+fFlower.add(P, 'petalLength', 0.15, 0.8, 0.01).name('Petal length').onChange(update);
+fFlower.add(P, 'petalWidth', 0.2, 1.2, 0.01).name('Petal width').onChange(update);
+fFlower.add(P, 'petalCup', -0.3, 1.2, 0.01).name('Petal cup (lift)').onChange(update);
+fFlower.add(P, 'petalCurl', -0.5, 1, 0.01).name('Petal curl').onChange(update);
+fFlower.add(P, 'centreSize', 0.02, 0.2, 0.002).name('Centre size').onChange(update);
+
+const fGlow = gui.addFolder('Glow');
+fGlow.add(P, 'glow', 0, 3, 0.01).name('Glow strength').onChange(update);
+fGlow.add(P, 'glowReach', 2, 20, 0.1).name('Glow tightness').onChange(update);
+fGlow.addColor(P, 'glowColour').name('Glow colour').onChange(update);
+
+const fCol = gui.addFolder('Colours');
+fCol.addColor(P, 'stemColour').name('Stem').onChange(update);
+fCol.addColor(P, 'leafColour').name('Leaves').onChange(update);
+fCol.addColor(P, 'petalColour').name('Petals').onChange(update);
+fCol.addColor(P, 'petalTipColour').name('Petal tips').onChange(update);
+fCol.addColor(P, 'centreColour').name('Flower centre').onChange(update);
+fCol.addColor(P, 'potColour').name('Pot').onChange(update);
+fCol.addColor(P, 'soilColour').name('Soil').onChange(update);
+fCol.close();
+
+const fLight = gui.addFolder('Light & atmosphere');
+fLight.add(P, 'lightAngle', -180, 180, 1).name('Light direction (°)').onChange(update);
+fLight.add(P, 'lightHeight', 5, 89, 1).name('Light height (°)').onChange(update);
+fLight.add(P, 'lightStrength', 0, 3, 0.01).name('Light strength').onChange(update);
+fLight.addColor(P, 'lightColour').name('Light colour').onChange(update);
+fLight.add(P, 'ambient', 0, 1.5, 0.01).name('Ambient light').onChange(update);
+fLight.add(P, 'shadowSoftness', 2, 32, 0.1).name('Shadow sharpness').onChange(update);
+fLight.add(P, 'aoStrength', 0, 1, 0.01).name('Ambient occlusion').onChange(update);
+fLight.add(P, 'rimStrength', 0, 2, 0.01).name('Rim light').onChange(update);
+fLight.addColor(P, 'rimColour').name('Rim colour').onChange(update);
+fLight.addColor(P, 'mistColour').name('Mist colour').onChange(update);
+fLight.add(P, 'mist', 0, 0.4, 0.001).name('Mist density').onChange(update);
+fLight.add(P, 'wisps', 0, 2, 0.01).name('Mist wisps').onChange(update);
+fLight.add(P, 'moteCount', 0, MAX_MOTES, 1).name('Mote count').onChange(update);
+fLight.add(P, 'moteSize', 0.005, 0.06, 0.001).name('Mote size').onChange(update);
+fLight.add(P, 'moteBrightness', 0, 2, 0.01).name('Mote brightness').onChange(update);
+fLight.addColor(P, 'moteColour').name('Mote colour').onChange(update);
+fLight.add(P, 'exposure', 0.3, 2.5, 0.01).name('Exposure').onChange(update);
+fLight.close();
+
+const fRender = gui.addFolder('Render');
+fRender.add(P, 'renderScale', 0.5, 1.0, 0.05).name('Render scale').onChange(update);
+
+function refreshGui() { gui.controllersRecursive().forEach(c => c.updateDisplay()); }
+
+// paste box
+const msg = document.getElementById('msg');
+let msgTimer;
+function flash(s) { msg.textContent = s; clearTimeout(msgTimer); msgTimer = setTimeout(() => (msg.textContent = ''), 1800); }
+document.getElementById('applyBtn').addEventListener('click', () => {
+  try {
+    const o = JSON.parse(document.getElementById('pasteBox').value);
+    let n = 0;
+    for (const k in DEFAULTS) if (k in o && typeof o[k] === typeof DEFAULTS[k]) { P[k] = o[k]; n++; }
+    refreshGui(); update();
+    flash(n ? `Applied ${n} values` : 'No matching keys');
+  } catch (e) { flash('Invalid JSON'); }
+});
+
+// ---------------------------------------------------------------- loop
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+const fpsEl = document.getElementById('fps');
+let frames = 0, lastFps = performance.now(), lastT = performance.now();
+update();
+
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min((now - lastT) / 1000, 0.1); lastT = now;
+  if (playing) {
+    P.grow = Math.min(1, P.grow + dt / 8);
+    if (P.grow >= 1) { playing = false; playCtrl.name('Play growth'); }
+    update();
+  }
+  controls.update();
+  camera.updateMatrixWorld();
+  U.uCamWorld.value.copy(camera.matrixWorld);
+  U.uInvProj.value.copy(camera.projectionMatrixInverse);
+  U.uCamPos.value.copy(camera.position);
+  U.uTime.value = now / 1000;
+  renderer.render(scene, camera);
+
+  frames++;
+  if (now - lastFps > 500) {
+    const fps = frames * 1000 / (now - lastFps);
+    const w = Math.round(innerWidth * P.renderScale), h = Math.round(innerHeight * P.renderScale);
+    fpsEl.textContent = `FPS ${fps.toFixed(0)}  ·  ${w}×${h}`;
+    frames = 0; lastFps = now;
+  }
+});
+</script>
+</body>
+</html>

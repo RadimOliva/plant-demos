@@ -1,0 +1,10 @@
+# local tool settings
+.claude/settings.local.json
+**/.claude/settings.local.json
+
+# Python and OS clutter
+__pycache__/
+*.pyc
+Thumbs.db
+Desktop.ini
+.DS_Store

@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Watercolour Plant</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #f4efe4; font-family: system-ui, sans-serif; }
+  canvas { display: block; }
+  #paste {
+    position: fixed; left: 12px; bottom: 12px; width: 260px;
+    background: rgba(255,255,255,0.85); border-radius: 8px; padding: 8px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.12); font-size: 12px; color: #444;
+  }
+  #paste textarea { width: 100%; box-sizing: border-box; height: 70px; font: 11px monospace; resize: vertical; }
+  #paste .row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+  #paste button { font-size: 12px; padding: 3px 10px; cursor: pointer; }
+  #msg { color: #7a5; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/p5@1.9.0/lib/p5.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lil-gui@0.19.2/dist/lil-gui.umd.min.js"></script>
+</head>
+<body>
+<div id="paste">
+  <div>Paste settings JSON here:</div>
+  <textarea id="settingsBox" spellcheck="false" placeholder='{"seed": 1234, ...}'></textarea>
+  <div class="row"><button id="applyBtn">Apply settings</button><span id="msg"></span></div>
+</div>
+<script>
+// ---------- Seeded RNG ----------
+function mulberry32(a) {
+  a = a >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const subSeed = (r) => Math.floor(r() * 4294967296) >>> 0;
+
+// ---------- Parameters ----------
+const DEFAULTS = {
+  seed: 1234,
+  // Shape
+  depth: 4, branchAngle: 34, angleJitter: 12, trunkLength: 240, lengthRatio: 0.72,
+  children: 2, childStart: 0.35, upwardPull: 0.35, stemWidth: 9, widthRatio: 0.75,
+  // Bend
+  noiseScale: 0.006, noiseStrength: 0.7,
+  // Brush
+  brushStrokes: 9, strokeOpacity: 0.35, strokeWobble: 0.5,
+  // Leaves
+  leafSize: 48, leafWidth: 0.4, leafCount: 2, leafAngle: 50, leafStartLevel: 1,
+  // Flowers
+  flowerChance: 0.6, flowerSize: 32, petalCount: 6, petalLayers: 2, petalWidth: 0.5,
+  // Watercolour
+  wcLayers: 5, wcJitter: 0.06, wcOpacity: 0.16, edgeDarkening: 0.3,
+  // Colours
+  paperColor: '#f4efe4', stemColor: '#5b6b3a', leafColor: '#5f9447', leafColor2: '#b5c75a',
+  petalColor: '#e0708a', centreColor: '#7a3b2e', potColor: '#c4704b',
+  // Pot & paper
+  potSize: 1, grain: 0.5,
+  // Growth & view
+  grow: 1, playSpeed: 0.25, skeleton: false,
+};
+const P = Object.assign({}, DEFAULTS);
+
+const STEP = 5;        // virtual units between branch points
+const LEAF_GROW = 70;  // growth distance for a leaf to unfurl
+const BLOOM = 110;     // growth distance for a flower to open
+
+let branches = [], leaves = [], flowers = [];
+let maxDist = 1, bounds = null;
+let grainBuf = null;
+let playing = false, lastMs = 0;
+let gui;
+
+// ---------- Helpers ----------
+function lerpAngle(a, b, t) {
+  let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  return a + d * t;
+}
+function colA(hex, a) { const c = color(hex); c.setAlpha(constrain(a, 0, 1) * 255); return c; }
+function darker(hex, amt) { return lerpColor(color(hex), color(20, 10, 10), amt); }
+function withA(c, a) { const k = color(red(c), green(c), blue(c)); k.setAlpha(constrain(a, 0, 1) * 255); return k; }
+const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+
+// ---------- Structure generation ----------
+function generate() {
+  const rng = mulberry32(P.seed);
+  noiseSeed(P.seed);
+  branches = []; leaves = []; flowers = [];
+  const depth = Math.round(P.depth);
+
+  function makeBranch(x, y, ang, len, level, startDist, w0) {
+    const b = { pts: [], level, startDist, len, w0, w1: w0 * 0.75, rs: subSeed(rng) };
+    const no = rng() * 1000;
+    const n = Math.max(2, Math.ceil(len / STEP)), ds = len / n;
+    const n0 = noise(no);
+    let px = x, py = y;
+    b.pts.push({ x, y, a: ang });
+    for (let i = 1; i <= n; i++) {
+      const s = i * ds, t = i / n;
+      const base = lerpAngle(ang, -HALF_PI, P.upwardPull * t);
+      const a = base + (noise(no + s * P.noiseScale) - n0) * 2 * P.noiseStrength;
+      px += Math.cos(a) * ds; py += Math.sin(a) * ds;
+      b.pts.push({ x: px, y: py, a });
+    }
+    branches.push(b);
+
+    const at = (frac) => {
+      const f = constrain(frac, 0, 1) * n;
+      const i = Math.min(n - 1, Math.floor(f)), u = f - i;
+      const p0 = b.pts[i], p1 = b.pts[i + 1];
+      return { x: lerp(p0.x, p1.x, u), y: lerp(p0.y, p1.y, u), a: lerp(p0.a, p1.a, u) };
+    };
+
+    // Leaves along this branch
+    if (level >= Math.round(P.leafStartLevel)) {
+      const lc = Math.round(P.leafCount);
+      let side = rng() < 0.5 ? 1 : -1;
+      for (let k = 0; k < lc; k++) {
+        const frac = constrain((k + 0.5) / lc + (rng() - 0.5) * 0.5 / lc, 0.04, 0.97);
+        const p = at(frac);
+        leaves.push({
+          x: p.x, y: p.y,
+          angle: p.a + side * radians(P.leafAngle) * (0.8 + 0.4 * rng()),
+          size: P.leafSize * (0.75 + 0.5 * rng()) * Math.pow(0.94, level),
+          mix: rng(), asym: (rng() - 0.5) * 0.3, rs: subSeed(rng),
+          attachDist: startDist + frac * len,
+        });
+        side *= -1;
+      }
+    }
+
+    if (level < depth - 1) {
+      const tip = b.pts[n];
+      // leader continues from the tip
+      makeBranch(tip.x, tip.y, tip.a + radians((rng() - 0.5) * 1.2 * P.angleJitter),
+        len * P.lengthRatio * (0.85 + 0.3 * rng()), level + 1, startDist + len, b.w1);
+      // side branches
+      const k = Math.round(P.children);
+      let side = rng() < 0.5 ? 1 : -1;
+      for (let c = 0; c < k; c++) {
+        const frac = constrain(lerp(P.childStart, 0.92, k === 1 ? 0.5 : c / (k - 1)) + (rng() - 0.5) * 0.08, 0.02, 0.98);
+        const p = at(frac);
+        const wAt = lerp(b.w0, b.w1, frac);
+        makeBranch(p.x, p.y, p.a + side * radians(P.branchAngle + (rng() - 0.5) * 2 * P.angleJitter),
+          len * P.lengthRatio * (0.7 + 0.3 * rng()), level + 1, startDist + frac * len, wAt * P.widthRatio);
+        side *= -1;
+      }
+    } else if (rng() < P.flowerChance) {
+      const tip = b.pts[n];
+      flowers.push({ x: tip.x, y: tip.y, size: P.flowerSize * (0.8 + 0.4 * rng()),
+        rot: rng() * TWO_PI, rs: subSeed(rng), tipDist: startDist + len });
+    }
+  }
+
+  makeBranch(0, 0, -HALF_PI + radians((rng() - 0.5) * P.angleJitter * 0.5), P.trunkLength, 0, 0, P.stemWidth);
+
+  maxDist = 1;
+  for (const b of branches) maxDist = Math.max(maxDist, b.startDist + b.len);
+
+  // Bounds of the mature plant + pot (for fitting to the view)
+  const pot = potDims();
+  let minX = -pot.topW * 0.6, maxX = pot.topW * 0.6, minY = -40, maxY = pot.rimH + pot.bodyH + 10;
+  const add = (x, y, r) => { minX = Math.min(minX, x - r); maxX = Math.max(maxX, x + r); minY = Math.min(minY, y - r); maxY = Math.max(maxY, y + r); };
+  for (const b of branches) for (const p of b.pts) add(p.x, p.y, 4);
+  for (const l of leaves) add(l.x + Math.cos(l.angle) * l.size, l.y + Math.sin(l.angle) * l.size, l.size * P.leafWidth);
+  for (const f of flowers) add(f.x, f.y, f.size * 1.1);
+  bounds = { minX, maxX, minY, maxY };
+}
+
+// ---------- Paper grain ----------
+function makeGrain() {
+  const w = Math.max(1, Math.floor(width)), h = Math.max(1, Math.floor(height));
+  if (grainBuf) grainBuf.remove();
+  grainBuf = createGraphics(w, h);
+  grainBuf.pixelDensity(1);
+  const r = mulberry32(777);
+  const a = P.grain;
+  grainBuf.loadPixels();
+  const px = grainBuf.pixels;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const n = r();
+      const low = (Math.sin(x * 0.011 + Math.sin(y * 0.006) * 2.3) * Math.sin(y * 0.009 + Math.sin(x * 0.004) * 1.7) + 1) * 0.5;
+      const v = 255 - a * (n * n * 34 + low * 8);
+      const i = (y * w + x) * 4;
+      px[i] = v; px[i + 1] = v - a * 1.5; px[i + 2] = v - a * 4; px[i + 3] = 255;
+    }
+  }
+  grainBuf.updatePixels();
+  // faint fibres
+  grainBuf.noFill();
+  const fibres = Math.floor(w * h / 5000);
+  for (let i = 0; i < fibres; i++) {
+    grainBuf.stroke(120, 100, 80, 14 * a);
+    grainBuf.strokeWeight(0.6);
+    const x = r() * w, y = r() * h, ang = r() * TWO_PI, L = 6 + r() * 18;
+    grainBuf.bezier(x, y, x + Math.cos(ang) * L * 0.3 + (r() - 0.5) * 6, y + Math.sin(ang) * L * 0.3 + (r() - 0.5) * 6,
+      x + Math.cos(ang) * L * 0.7 + (r() - 0.5) * 6, y + Math.sin(ang) * L * 0.7 + (r() - 0.5) * 6,
+      x + Math.cos(ang) * L, y + Math.sin(ang) * L);
+  }
+}
+
+// ---------- Watercolour primitives ----------
+// Fills a jittered polygon in several translucent layers.
+function washPoly(verts, c, r, jit) {
+  noStroke();
+  for (let l = 0; l < P.wcLayers; l++) {
+    fill(withA(c, P.wcOpacity * (0.7 + 0.6 * r())));
+    beginShape();
+    for (const v of verts) vertex(v[0] + (r() * 2 - 1) * jit, v[1] + (r() * 2 - 1) * jit);
+    endShape(CLOSE);
+  }
+}
+
+// Leaf / petal bezier outline: base at origin, tip at (L,0)
+function bezierBlade(L, W, asym, J, sc) {
+  beginShape();
+  vertex(J() * 0.2, J() * 0.2);
+  bezierVertex(L * 0.22 + J(), -W * (1 + asym) + J(), L * 0.72 + J(), -W * 0.8 * (1 + asym) + J(), L * sc + J(), J() * 0.4);
+  bezierVertex(L * 0.72 + J(), W * 0.8 * (1 - asym) + J(), L * 0.22 + J(), W * (1 - asym) + J(), 0, 0);
+  endShape(CLOSE);
+}
+
+function washBlade(L, W, asym, c, r) {
+  const j = P.wcJitter * L;
+  const J = () => (r() * 2 - 1) * j;
+  noStroke();
+  for (let l = 0; l < P.wcLayers; l++) {
+    fill(withA(c, P.wcOpacity * (0.7 + 0.6 * r())));
+    bezierBlade(L, W, asym, J, 1 + (r() * 2 - 1) * 0.06);
+  }
+  if (P.edgeDarkening > 0) {
+    noFill();
+    stroke(withA(lerpColor(c, color(30, 20, 20), 0.35), P.edgeDarkening * 0.6));
+    strokeWeight(Math.max(0.5, L * 0.015));
+    bezierBlade(L, W, asym, () => (r() * 2 - 1) * j * 0.5, 1);
+  }
+}
+
+// ---------- Plant drawing ----------
+function drawBranch(b, d, youth) {
+  const vis = d - b.startDist;
+  if (vis <= 0) return;
+  const n = b.pts.length - 1;
+  const fl = Math.min(1, vis / b.len) * n;
+  const iMax = Math.floor(fl);
+  const pts = b.pts.slice(0, iMax + 1);
+  if (iMax < n) {
+    const u = fl - iMax, p0 = b.pts[iMax], p1 = b.pts[iMax + 1];
+    pts.push({ x: lerp(p0.x, p1.x, u), y: lerp(p0.y, p1.y, u), a: p1.a });
+  }
+  if (pts.length < 2) return;
+  const r = mulberry32(b.rs);
+  const base = color(P.stemColor);
+  noFill();
+  const strokes = Math.round(P.brushStrokes);
+  for (let k = 0; k < strokes; k++) {
+    const off = r() * 2 - 1, wob = r() * 1000;
+    stroke(withA(base, P.strokeOpacity * (0.6 + 0.8 * r())));
+    strokeWeight(Math.max(0.5, b.w0 * youth * (0.12 + 0.18 * r())));
+    beginShape();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], t = i / n;
+      const w = lerp(b.w0, b.w1, t) * youth * 0.5;
+      const o = off * w + (noise(wob + i * 0.12) - 0.5) * 2 * w * P.strokeWobble;
+      const na = p.a + HALF_PI;
+      vertex(p.x + Math.cos(na) * o, p.y + Math.sin(na) * o);
+    }
+    endShape();
+  }
+}
+
+function drawLeaf(l, d) {
+  const s = constrain((d - l.attachDist) / LEAF_GROW, 0, 1);
+  if (s <= 0) return;
+  const L = l.size * easeOut(s), W = L * P.leafWidth;
+  const r = mulberry32(l.rs);
+  const c = lerpColor(color(P.leafColor), color(P.leafColor2), l.mix);
+  push();
+  translate(l.x, l.y);
+  rotate(l.angle);
+  washBlade(L, W, l.asym, c, r);
+  // midrib
+  noFill();
+  stroke(withA(lerpColor(c, color(30, 40, 20), 0.4), 0.35));
+  strokeWeight(Math.max(0.4, L * 0.02));
+  bezier(0, 0, L * 0.3, W * 0.05 * l.asym * 4, L * 0.6, -W * 0.05, L * 0.88, 0);
+  pop();
+}
+
+function drawFlower(f, d) {
+  const s = constrain((d - f.tipDist) / BLOOM, 0, 1);
+  if (s <= 0) return;
+  const R = f.size * easeOut(s);
+  const r = mulberry32(f.rs);
+  const n = Math.round(P.petalCount);
+  const layers = Math.round(P.petalLayers);
+  push();
+  translate(f.x, f.y);
+  rotate(f.rot);
+  for (let li = 0; li < layers; li++) {
+    const rr = R * (1 - li * 0.3);
+    const c = lerpColor(color(P.petalColor), color(P.centreColor), li * 0.2);
+    const off = li * PI / n;
+    for (let p = 0; p < n; p++) {
+      push();
+      rotate(p * TWO_PI / n + off + (r() - 0.5) * 0.25);
+      washBlade(rr, rr * P.petalWidth * 0.5, (r() - 0.5) * 0.2, c, r);
+      pop();
+    }
+  }
+  // centre
+  const cc = color(P.centreColor);
+  const cj = P.wcJitter * R;
+  noStroke();
+  for (let l = 0; l < P.wcLayers; l++) {
+    fill(withA(cc, P.wcOpacity * 1.4 * (0.7 + 0.6 * r())));
+    ellipse((r() * 2 - 1) * cj * 0.5, (r() * 2 - 1) * cj * 0.5, R * 0.36 * (1 + (r() * 2 - 1) * 0.12));
+  }
+  fill(withA(lerpColor(cc, color(0), 0.4), 0.55));
+  const dots = 7 + Math.floor(r() * 5);
+  for (let i = 0; i < dots; i++) {
+    const a = i / dots * TWO_PI + r() * 0.3, rad = R * (0.12 + r() * 0.12);
+    ellipse(Math.cos(a) * rad, Math.sin(a) * rad, Math.max(1, R * 0.05));
+  }
+  pop();
+}
+
+function potDims() {
+  const S = P.potSize;
+  return { topW: 150 * S, rimH: 26 * S, bodyH: 120 * S, botW: 150 * S * 0.72 };
+}
+
+function drawPot() {
+  const { topW, rimH, bodyH, botW } = potDims();
+  const r = mulberry32(P.seed ^ 0x5bd1e995);
+  const pc = color(P.potColor);
+  const jit = 2.5 * P.potSize * (P.wcJitter / 0.06);
+  // body
+  washPoly([[-topW * 0.5, rimH], [topW * 0.5, rimH], [botW * 0.5, rimH + bodyH], [-botW * 0.5, rimH + bodyH]], pc, r, jit);
+  // shaded right side
+  washPoly([[topW * 0.18, rimH], [topW * 0.5, rimH], [botW * 0.5, rimH + bodyH], [botW * 0.12, rimH + bodyH]], lerpColor(pc, color(60, 30, 30), 0.25), r, jit);
+  // shadow under rim
+  washPoly([[-topW * 0.5, rimH], [topW * 0.5, rimH], [topW * 0.49, rimH + 9 * P.potSize], [-topW * 0.49, rimH + 9 * P.potSize]], lerpColor(pc, color(60, 30, 30), 0.35), r, jit * 0.5);
+  // rim
+  washPoly([[-topW * 0.55, 0], [topW * 0.55, 0], [topW * 0.55, rimH], [-topW * 0.55, rimH]], lerpColor(pc, color(255), 0.08), r, jit);
+  // soil opening
+  noStroke();
+  const sc = color(74, 54, 38);
+  for (let l = 0; l < P.wcLayers; l++) {
+    fill(withA(sc, P.wcOpacity * 1.3 * (0.7 + 0.6 * r())));
+    ellipse((r() * 2 - 1) * jit, (r() * 2 - 1) * jit * 0.4, topW * 0.98 + (r() * 2 - 1) * jit * 2, 20 * P.potSize + (r() * 2 - 1) * jit);
+  }
+  // edge line on pot
+  if (P.edgeDarkening > 0) {
+    noFill();
+    stroke(withA(lerpColor(pc, color(40, 20, 20), 0.5), P.edgeDarkening * 0.5));
+    strokeWeight(1);
+    quad(-topW * 0.5, rimH, topW * 0.5, rimH, botW * 0.5, rimH + bodyH, -botW * 0.5, rimH + bodyH);
+  }
+}
+
+function drawSkeleton(d, sc) {
+  blendMode(BLEND);
+  const lw = 1.2 / sc;
+  noFill();
+  for (const b of branches) {
+    const vis = d - b.startDist;
+    if (vis <= 0) continue;
+    const n = b.pts.length - 1;
+    const iMax = Math.floor(Math.min(1, vis / b.len) * n);
+    stroke(40, 90, 220, 200); strokeWeight(lw);
+    beginShape();
+    for (let i = 0; i <= iMax; i++) vertex(b.pts[i].x, b.pts[i].y);
+    endShape();
+    noStroke(); fill(220, 40, 40);
+    circle(b.pts[0].x, b.pts[0].y, 5 / sc);
+    noFill();
+  }
+  noStroke();
+  fill(30, 160, 60);
+  for (const l of leaves) if (d > l.attachDist) circle(l.x, l.y, 4 / sc);
+  fill(200, 40, 200);
+  for (const f of flowers) if (d > f.tipDist) circle(f.x, f.y, 7 / sc);
+}
+
+// ---------- p5 ----------
+function setup() {
+  pixelDensity(Math.min(2, displayDensity()));
+  createCanvas(windowWidth, windowHeight);
+  generate();
+  makeGrain();
+  buildGui();
+  noLoop();
+  redraw();
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  makeGrain();
+  redraw();
+}
+
+function draw() {
+  const now = millis();
+  if (playing) {
+    const dt = Math.min(0.1, (now - lastMs) / 1000);
+    P.grow = Math.min(1, P.grow + dt * P.playSpeed);
+    if (P.grow >= 1) { playing = false; noLoop(); }
+  }
+  lastMs = now;
+  render();
+}
+
+function render() {
+  blendMode(BLEND);
+  background(P.paperColor);
+
+  const total = maxDist + BLOOM;
+  const d = P.grow * total;
+  const youth = lerp(0.4, 1, P.grow);
+
+  const margin = 50;
+  const bw = bounds.maxX - bounds.minX, bh = bounds.maxY - bounds.minY;
+  const sc = Math.min(height / 1000, (height - margin * 2) / bh, (width - margin * 2) / bw);
+  const cx = (bounds.minX + bounds.maxX) / 2, cy = (bounds.minY + bounds.maxY) / 2;
+
+  push();
+  translate(width / 2 - cx * sc, height / 2 - cy * sc);
+  scale(sc);
+  blendMode(MULTIPLY);
+  drawPot();
+  for (const b of branches) drawBranch(b, d, youth);
+  for (const l of leaves) drawLeaf(l, d);
+  for (const f of flowers) drawFlower(f, d);
+  pop();
+
+  // paper grain multiplied over everything
+  blendMode(MULTIPLY);
+  image(grainBuf, 0, 0, width, height);
+  blendMode(BLEND);
+
+  if (P.skeleton) {
+    push();
+    translate(width / 2 - cx * sc, height / 2 - cy * sc);
+    scale(sc);
+    drawSkeleton(d, sc);
+    pop();
+  }
+}
+
+// ---------- GUI ----------
+function update() { generate(); if (!playing) redraw(); }
+
+function copySettings() {
+  const json = JSON.stringify(P, null, 2);
+  document.getElementById('settingsBox').value = json;
+  const done = () => flash('Copied!');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(json).then(done, () => fallbackCopy(json));
+  } else fallbackCopy(json);
+}
+function fallbackCopy(text) {
+  const ta = document.getElementById('settingsBox');
+  ta.value = text; ta.select();
+  try { document.execCommand('copy'); flash('Copied!'); } catch (e) { flash('Select & copy from the box'); }
+}
+function flash(t) { const m = document.getElementById('msg'); m.textContent = t; setTimeout(() => m.textContent = '', 1800); }
+
+function applySettings() {
+  try {
+    const obj = JSON.parse(document.getElementById('settingsBox').value);
+    for (const k of Object.keys(DEFAULTS)) if (k in obj && typeof obj[k] === typeof DEFAULTS[k]) P[k] = obj[k];
+    gui.controllersRecursive().forEach(c => c.updateDisplay());
+    makeGrain();
+    update();
+    flash('Applied');
+  } catch (e) { flash('Invalid JSON'); }
+}
+
+function buildGui() {
+  gui = new lil.GUI({ title: 'Watercolour plant', width: 270 });
+  const actions = {
+    randomSeed: () => { P.seed = Math.floor(Math.random() * 1000000); gui.controllersRecursive().forEach(c => c.updateDisplay()); update(); },
+    play: () => { if (P.grow >= 1) P.grow = 0; playing = true; lastMs = millis(); loop(); },
+    copy: copySettings,
+    exportPng: () => saveCanvas('watercolour-plant-' + P.seed, 'png'),
+    reset: () => { Object.assign(P, DEFAULTS); gui.controllersRecursive().forEach(c => c.updateDisplay()); makeGrain(); update(); },
+  };
+
+  gui.add(P, 'seed').name('Seed number').step(1).onChange(v => { P.seed = Math.floor(Math.abs(v)) || 0; update(); });
+  gui.add(actions, 'randomSeed').name('Random seed');
+
+  const fg = gui.addFolder('Growth');
+  fg.add(P, 'grow', 0, 1, 0.001).name('Grow').listen().onChange(() => { if (!playing) redraw(); });
+  fg.add(actions, 'play').name('▶ Play');
+  fg.add(P, 'playSpeed', 0.05, 1, 0.01).name('Play speed');
+
+  const fs = gui.addFolder('Branching');
+  fs.add(P, 'depth', 1, 7, 1).name('Depth (levels)').onChange(update);
+  fs.add(P, 'children', 0, 3, 1).name('Side branches').onChange(update);
+  fs.add(P, 'branchAngle', 0, 80, 1).name('Branch angle °').onChange(update);
+  fs.add(P, 'angleJitter', 0, 40, 1).name('Angle randomness °').onChange(update);
+  fs.add(P, 'trunkLength', 60, 400, 1).name('Branch length').onChange(update);
+  fs.add(P, 'lengthRatio', 0.4, 0.95, 0.01).name('Length shrink per level').onChange(update);
+  fs.add(P, 'childStart', 0.05, 0.9, 0.01).name('Side branches start at').onChange(update);
+  fs.add(P, 'upwardPull', 0, 1, 0.01).name('Reach upward').onChange(update);
+
+  const fn = gui.addFolder('Organic bend');
+  fn.add(P, 'noiseScale', 0.0005, 0.03, 0.0005).name('Noise scale').onChange(update);
+  fn.add(P, 'noiseStrength', 0, 2, 0.01).name('Noise strength').onChange(update);
+
+  const fb = gui.addFolder('Brush stems');
+  fb.add(P, 'stemWidth', 2, 24, 0.5).name('Stem width').onChange(update);
+  fb.add(P, 'widthRatio', 0.3, 1, 0.01).name('Side branch thickness').onChange(update);
+  fb.add(P, 'brushStrokes', 1, 24, 1).name('Strokes per stem').onChange(update);
+  fb.add(P, 'strokeOpacity', 0.05, 1, 0.01).name('Stroke opacity').onChange(update);
+  fb.add(P, 'strokeWobble', 0, 1.5, 0.01).name('Stroke wobble').onChange(update);
+
+  const fl = gui.addFolder('Leaves');
+  fl.add(P, 'leafSize', 5, 120, 1).name('Leaf size').onChange(update);
+  fl.add(P, 'leafWidth', 0.1, 0.9, 0.01).name('Leaf width').onChange(update);
+  fl.add(P, 'leafCount', 0, 10, 1).name('Leaves per branch').onChange(update);
+  fl.add(P, 'leafAngle', 5, 90, 1).name('Leaf angle °').onChange(update);
+  fl.add(P, 'leafStartLevel', 0, 6, 1).name('Leaves from level').onChange(update);
+
+  const ff = gui.addFolder('Flowers');
+  ff.add(P, 'flowerChance', 0, 1, 0.01).name('Flower chance').onChange(update);
+  ff.add(P, 'flowerSize', 8, 90, 1).name('Flower size').onChange(update);
+  ff.add(P, 'petalCount', 3, 16, 1).name('Petal count').onChange(update);
+  ff.add(P, 'petalLayers', 1, 3, 1).name('Petal layers').onChange(update);
+  ff.add(P, 'petalWidth', 0.15, 1.2, 0.01).name('Petal width').onChange(update);
+
+  const fw = gui.addFolder('Watercolour');
+  fw.add(P, 'wcLayers', 1, 10, 1).name('Paint layers').onChange(update);
+  fw.add(P, 'wcOpacity', 0.03, 0.6, 0.01).name('Layer opacity').onChange(update);
+  fw.add(P, 'wcJitter', 0, 0.2, 0.005).name('Layer jitter').onChange(update);
+  fw.add(P, 'edgeDarkening', 0, 1, 0.01).name('Edge darkening').onChange(update);
+
+  const fc = gui.addFolder('Colours');
+  fc.addColor(P, 'stemColor').name('Stem').onChange(update);
+  fc.addColor(P, 'leafColor').name('Leaf').onChange(update);
+  fc.addColor(P, 'leafColor2').name('Leaf (variation)').onChange(update);
+  fc.addColor(P, 'petalColor').name('Petals').onChange(update);
+  fc.addColor(P, 'centreColor').name('Flower centre').onChange(update);
+  fc.addColor(P, 'potColor').name('Pot').onChange(update);
+  fc.addColor(P, 'paperColor').name('Paper').onChange(update);
+
+  const fp = gui.addFolder('Pot & paper');
+  fp.add(P, 'potSize', 0.4, 2, 0.01).name('Pot size').onChange(update);
+  fp.add(P, 'grain', 0, 1.5, 0.01).name('Paper grain').onChange(() => { makeGrain(); update(); });
+
+  const fv = gui.addFolder('View & export');
+  fv.add(P, 'skeleton').name('Show skeleton').onChange(update);
+  fv.add(actions, 'copy').name('Copy settings');
+  fv.add(actions, 'exportPng').name('Export PNG');
+  fv.add(actions, 'reset').name('Reset to defaults');
+
+  [fn, fb, fl, ff, fw, fc, fp].forEach(f => f.close());
+
+  document.getElementById('applyBtn').addEventListener('click', applySettings);
+}
+</script>
+</body>
+</html>
