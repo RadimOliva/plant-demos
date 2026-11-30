@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop Demo 1 · water, light, pruning</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e161a; font: 13px/1.4 system-ui, sans-serif; color: #dde3e6; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; }
+  #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
+  #glow { position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: 0; transition: opacity .35s;
+    box-shadow: inset 0 0 150px 40px rgba(255, 196, 120, .42); }
+  #glow.on { opacity: 1; }
+  #glow.hot { box-shadow: inset 0 0 170px 60px rgba(255, 80, 40, .6); animation: hot .45s infinite alternate; }
+  @keyframes hot { from { opacity: .65; } to { opacity: 1; } }
+  .panel { position: fixed; z-index: 5; background: rgba(16, 20, 22, .78); border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(6px); }
+  #bar { left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; }
+  #bar .rowb { display: flex; gap: 8px; align-items: stretch; }
+  #bar .rowb button { flex: 1; }
+  #plants button { flex: 1; min-width: 0; padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+  #plants button.on { background: #2f5a3a; border-color: #8fe0a0; }
+  #bar button { background: #2a3136; color: #e6ecee; border: 2px solid transparent; border-radius: 10px; padding: 12px 18px; font: 600 14px system-ui, sans-serif; cursor: pointer; touch-action: none; min-width: 108px; }
+  #bar button:hover { background: #343d43; }
+  #bar button small { display: block; font-weight: 400; opacity: .6; font-size: 11px; margin-top: 2px; }
+  #btn-water { min-width: 150px !important; }
+  #btn-water.on { background: #1f5f8f; border-color: #6fc3ff; }
+  #btn-light.on { background: #7a5a1c; border-color: #ffd27a; }
+  #btn-prune.on { background: #7a2f2a; border-color: #ff8a7a; }
+  #hud { right: 12px; top: 12px; width: 232px; }
+  #hud .row { display: flex; justify-content: space-between; gap: 8px; margin: 2px 0; }
+  #hud .lab { opacity: .65; }
+  #hud .meter { height: 8px; border-radius: 4px; background: #2a3136; overflow: hidden; margin: 3px 0 8px; position: relative; }
+  #hud .meter i { display: block; height: 100%; width: 0; background: #6fd08a; border-radius: 4px; }
+  #m-water i { background: #6fc3ff; }
+  #hud .warn { color: #ff7a66; font-weight: 700; }
+  #lightzone { height: 10px; border-radius: 5px; margin: 3px 0 8px; position: relative;
+    background: linear-gradient(90deg, #d0483c 0 13.5%, #6fd08a 13.5% 47%, #b9c46a 47% 69%, #4a5560 69% 100%); }
+  #lightzone b { position: absolute; top: -3px; width: 3px; height: 16px; background: #fff; border-radius: 2px; left: 50%; box-shadow: 0 0 4px #000; }
+  #light-text.warn { color: #ff7a66; font-weight: 700; }
+  #help { left: 12px; top: 12px; max-width: 300px; }
+  #help h1 { font-size: 14px; margin: 0 0 4px; }
+  #help p { margin: 3px 0; opacity: .75; }
+  #help kbd { background: #2a3136; border-radius: 4px; padding: 0 5px; font: inherit; }
+  #toast { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); z-index: 6; font: 700 20px system-ui, sans-serif; color: #fff; text-shadow: 0 2px 10px #000; opacity: 0; transition: opacity .25s; pointer-events: none; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="glow"></div>
+<canvas id="overlay"></canvas>
+<div id="toast"></div>
+
+<div id="help" class="panel">
+  <h1>Loop Demo 1</h1>
+  <p>The plant only grows with <b>water and light together</b>.</p>
+  <p><b>Water</b> fills the pot (tap to top up, hold to pour). The pot drains on its own and growing drinks it. A dry pot takes about 2 seconds to soak in.</p>
+  <p><b>Light</b> is a beam from your camera. The side you light grows faster, further and bushier; the far side stalls. Close is strong but narrow, and too close burns, three times faster when the pot is dry.</p>
+  <p><b>Prune</b> cuts every branch under the shears. Your hand shakes after moving, so settle before you snip. A cut regrows once; cut the regrowth too and that spot stays bare.</p>
+  <p><kbd>Space</kbd> water · <kbd>L</kbd> light · <kbd>P</kbd> prune · <kbd>R</kbd> new plant · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> switch plant<br>Drag to orbit (right-drag while pruning) · wheel to zoom</p>
+</div>
+
+<div id="hud" class="panel">
+  <div class="row"><span class="lab">Growth</span><span id="t-growth">0%</span></div>
+  <div class="meter" id="m-growth"><i></i></div>
+  <div class="row"><span class="lab">Water in pot</span><span id="t-water">0%</span></div>
+  <div class="meter" id="m-water"><i></i></div>
+  <div class="row"><span class="lab">Light</span><span id="light-text">off</span></div>
+  <div id="lightzone"><b id="light-mark"></b></div>
+  <div class="row"><span class="lab">Plant</span><span id="t-plant"></span></div>
+  <div class="row"><span class="lab">Age</span><span id="t-age">seedling</span></div>
+  <div class="row"><span class="lab">Height</span><span id="t-height">0</span></div>
+  <div class="row"><span class="lab">Branches / leaves</span><span id="t-count">0</span></div>
+  <div class="row"><span class="lab">Scorched leaves</span><span id="t-burn">0</span></div>
+  <div class="row"><span class="lab">Seed</span><span id="t-seed">0</span></div>
+</div>
+
+<div id="bar" class="panel">
+  <div class="rowb" id="plants"></div>
+  <div class="rowb">
+    <button id="btn-water">💧 Water<small>tap or hold · Space</small></button>
+    <button id="btn-light">💡 Light: off<small>L</small></button>
+    <button id="btn-prune">✂️ Prune: off<small>P</small></button>
+    <button id="btn-reset">↺ New plant<small>R</small></button>
+  </div>
+</div>
+
+<script type="module" src="./game.js"></script>
+</body>
+</html>

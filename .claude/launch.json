@@ -9,6 +9,15 @@
         "8741"
       ],
       "port": 8741
+    },
+    {
+      "name": "loopdemo1",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "LoopDemo1/serve.py",
+        "8742"
+      ],
+      "port": 8742
     }
   ]
 }
