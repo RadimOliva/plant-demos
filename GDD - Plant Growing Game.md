@@ -1,20 +1,10 @@
-# Project brief - Plant Growing Game
-
-Nov 29, 2026 · @Radim Berger
-
-## Goal
-
-Testing ground to exteriment with visual and gameplay designs and find a core loop and angle.  
-
-## Preliminary One-Page Game Spec
-
 ## Pitch
 
-A cozy mobile game where you raise one-of-a-kind magical plants in 3D,until something rare and beautiful blooms that you want to show everyone. Each plant grows from its own genes plus your care, so no two look alike and none has a pre-drawn final look.
+A cozy mobile game where you raise one-of-a-kind magical plants in 3D that you want to show everyone. Each plant grows from its own genes plus your care, so no two look alike and none has a pre-drawn final look.
 
-**For:** cozy players, mainly women about 25–45, who enjoy slow, methodical care and collecting. 
+**For:** cozy players, mainly women about 25–45, who enjoy slower, methodical care and collecting. 
 
-**Platform:** Mobile first, web secondary.
+**Platform:** Mobile first, web secondary. Single-player.
 
 **Business:** free to play, in-app purchases, no ads.
 
@@ -22,10 +12,31 @@ A cozy mobile game where you raise one-of-a-kind magical plants in 3D,until some
 
 Every feature must serve these five rules; anything that breaks one gets cut.
 
-1. **Every plant is unique.** Shape, leaves and flowers emerge from rules, never from pre-made models. Built-in emergence.
-2. **Care is skill.** Genes set what a plant could become; the player's care decides what it does become.
-3. **Slow, shorter** sessions over weeks, rarely hours in one sitting.
-4. **Worth sharing.** A finished plant is an achievement, and sharing it is built in.
+**Emergence** 
+
+Every plant is unique. Shape, leaves and flowers emerge from rules, never from pre-made models. 
+
+**Skill and knowledge** 
+
+Genes set what a plant could become; the player's care decides what it does become. A certain skill level and knowledge is required to achieve a desired look of a plant.
+
+**Game is a magical hobby simulator not a job simulator**.
+
+Slow-medium pace, daily check-ins in a form of a relaxing and engaging hobby - think knitting - the player wants to relax and wind down after a busy day, pulls out a phone to create magical flowers. 
+
+**Light management/business layer**
+
+Quests, assigments, jobs, contests, shops (needs proper spec).
+
+**Characters and world**
+
+Simplified - fantasy world where little cute and quirky critters grow plants, light and nutrients are scarce in this world and the plant growing is difficult and magic needs to be utilized. Because of this a plant grower is a very respectful and major role in the crtitter society. 
+
+Player starts as an novice plant maker with an older artisna as guide. After a short tutorial goes on their own. 
+
+**Built-in sharing layer**
+
+A finished plant is an achievement, and sharing it is built in. 
 
 ## Hypothetical Core loop
 
