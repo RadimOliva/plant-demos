@@ -70,15 +70,20 @@ const UP = new THREE.Vector3(0, 1, 0);
 const sstep = THREE.MathUtils.smoothstep, clamp = THREE.MathUtils.clamp;
 const $ = (id) => document.getElementById(id);
 const phone = matchMedia('(max-width: 720px)'); // the phone layout in index.html uses the same query
+// Quality tier, as in the Lab bench (Lab/LOG.md, entry 06). Phones get "mobile": leaf patterns painted once into textures instead of
+// computed per pixel, no screen-wide passes (occlusion, bloom, vignette, grain), plain soft shadows, pixel ratio capped at 1.5.
+// Force either with ?tier=mobile or ?tier=desktop.
+const MOBILE = (() => { const t = new URLSearchParams(location.search).get('tier'); return t === 'mobile' || (t !== 'desktop' && /Android|iPhone|iPad/.test(navigator.userAgent)); })();
+const MAX_DPR = MOBILE ? 1.5 : 2;
 
 // ------------------------------------------------------------------------------------------------
 // Stage (trimmed copy of the Lab bench, dusk rig so the lamp reads clearly)
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.VSMShadowMap;
+renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.VSMShadowMap;
 document.body.prepend(renderer.domElement);
-shared.renderer = renderer;
+shared.renderer = renderer; shared.lite = MOBILE; // must be set before any organ material is made
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, 1, 0.3, 40);
@@ -123,7 +128,7 @@ key.target.position.copy(LIGHT_AIM); rim.target.position.copy(LIGHT_AIM);
 key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
 Object.assign(key.shadow.camera, { left: -4.5, right: 4.5, top: 5.5, bottom: -3.5, near: 0.5, far: 25 });
 key.shadow.camera.updateProjectionMatrix();
-key.shadow.bias = -0.0003; key.shadow.normalBias = 0.03; key.shadow.radius = 9; key.shadow.blurSamples = 20;
+key.shadow.bias = -0.0003; key.shadow.normalBias = 0.03; key.shadow.radius = MOBILE ? 2.5 : 9; key.shadow.blurSamples = 20;
 scene.add(key, key.target, rim, rim.target, hemi);
 
 // the lamp: rides on the camera
@@ -148,7 +153,7 @@ const SOIL_DRY = new THREE.Color('#3a2c22'), SOIL_WET = new THREE.Color('#150f0c
 {
   const pr = [[0, 0], [0.3, 0], [0.335, 0.03], [0.45, 0.6], [0.475, 0.63], [0.48, 0.69], [0.455, 0.71], [0.43, 0.69], [0.425, 0.6], [0.41, 0.58]];
   const pot = new THREE.Mesh(new THREE.LatheGeometry(pr.map((p) => new THREE.Vector2(p[0], p[1])), 64),
-    new THREE.MeshPhysicalMaterial({ color: '#59646e', roughness: 0.55, clearcoat: 0.5, clearcoatRoughness: 0.4, envMapIntensity: ENV }));
+    new THREE.MeshPhysicalMaterial({ color: '#59646e', roughness: 0.55, clearcoat: MOBILE ? 0 : 0.5, clearcoatRoughness: 0.4, envMapIntensity: ENV }));
   pot.castShadow = pot.receiveShadow = true; scene.add(pot);
   const sg = new THREE.CircleGeometry(POT.soilR + 0.02, 48); sg.rotateX(-Math.PI / 2);
   const soil = new THREE.Mesh(sg, soilMat); soil.position.y = POT.soilY; soil.receiveShadow = true; scene.add(soil);
@@ -927,7 +932,7 @@ function placeTool() {
   tool.y = mouse.y + a * (Math.cos(t * 4.3 + 0.5) * 0.6 + Math.sin(t * 7.1) * 0.4);
 }
 function drawOverlay() {
-  const dpr = Math.min(devicePixelRatio, 2);
+  const dpr = Math.min(devicePixelRatio, MAX_DPR);
   octx.setTransform(dpr, 0, 0, dpr, 0, 0); octx.clearRect(0, 0, innerWidth, innerHeight);
   if (!sim.prune || !mouse.over) return;
   const hot = hits.length > 0, R = T.bite * (tool.snip > 0 ? 0.55 : 1);
@@ -991,8 +996,9 @@ function drawHud(dt) {
 // ------------------------------------------------------------------------------------------------
 // Frame
 function resizeCanvas() {
-  const w = Math.max(innerWidth, 320), h = Math.max(innerHeight, 240), pr = Math.min(devicePixelRatio, 2);
-  renderer.setPixelRatio(pr); renderer.setSize(w, h); composer.setPixelRatio(pr); composer.setSize(w, h);
+  const w = Math.max(innerWidth, 320), h = Math.max(innerHeight, 240), pr = Math.min(devicePixelRatio, MAX_DPR);
+  renderer.setPixelRatio(pr); renderer.setSize(w, h);
+  if (!MOBILE) { composer.setPixelRatio(pr); composer.setSize(w, h); }
   camera.aspect = w / h;
   overlay.width = w * pr; overlay.height = h * pr; overlay.style.width = w + 'px'; overlay.style.height = h + 'px';
 }
@@ -1047,7 +1053,7 @@ function render() {
   shared.uSunCol.value.copy(key.color).multiplyScalar(key.intensity / Math.PI);
   shared.uRimCol.value.copy(rim.color).multiplyScalar(rim.intensity / Math.PI);
   finalPass.uniforms.uT.value = (performance.now() * 0.001) % 10;
-  composer.render();
+  if (MOBILE) renderer.render(scene, camera); else composer.render(); // mobile tier: straight to the screen, no passes
   drawOverlay();
 }
 
