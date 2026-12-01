@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop Demo 2 · the apprentice's bench</title>
+<style>
+  :root { --glow: #ffd24a; --moon: #5aa8ff; --ember: #ff5a48; --sun: #ffd24a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e161a; font: 13px/1.4 system-ui, sans-serif; color: #dde3e6; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; }
+  [hidden] { display: none !important; }
+  #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
+  #glow { position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: 0; transition: opacity .35s, box-shadow .35s;
+    box-shadow: inset 0 0 150px 30px color-mix(in srgb, var(--glow) 45%, transparent); }
+  #glow.on { opacity: 1; }
+  #glow.hot { box-shadow: inset 0 0 170px 60px rgba(255, 80, 40, .6); animation: hot .45s infinite alternate; }
+  @keyframes hot { from { opacity: .65; } to { opacity: 1; } }
+  .panel { position: fixed; z-index: 5; background: rgba(16, 20, 22, .8); border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(6px); }
+  .row { display: flex; justify-content: space-between; gap: 8px; margin: 2px 0; }
+  .lab { opacity: .65; }
+  .warn { color: #ff7a66; font-weight: 700; }
+  .meter { height: 8px; border-radius: 4px; background: #2a3136; overflow: hidden; margin: 3px 0 8px; }
+  .meter i { display: block; height: 100%; width: 0; background: #6fd08a; border-radius: 4px; transition: width .1s linear; }
+  button { background: #2a3136; color: #e6ecee; border: 2px solid transparent; border-radius: 10px; padding: 11px 14px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  button:hover { background: #343d43; }
+  button small { display: block; font-weight: 400; opacity: .6; font-size: 11px; margin-top: 2px; }
+  kbd { background: #2a3136; border-radius: 4px; padding: 0 5px; font: inherit; }
+
+  /* essence and heat, top centre */
+  #top { left: 50%; top: 12px; transform: translateX(-50%); width: min(440px, 40vw); display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; }
+  #top .meter { margin: 0; height: 12px; border-radius: 6px; }
+  #m-mana i { background: linear-gradient(90deg, var(--moon), #c9a8ff, var(--ember), var(--sun)); background-size: 440px 100%; }
+  #m-mana.low { animation: hot .5s infinite alternate; }
+  #m-heat i { background: #e0a23c; }
+  #m-heat.hot i { background: #ff4a33; }
+  #top span:nth-child(3n) { min-width: 110px; text-align: right; }
+
+  /* commission and plant readout, right */
+  #hud { right: 12px; top: 12px; width: 258px; }
+  #o-kicker { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .6; }
+  #hud h2, #result h2 { font-size: 17px; margin: 2px 0 4px; }
+  #o-text { margin: 0 0 8px; opacity: .8; font-style: italic; }
+  .goal .meter i { background: #8a96a0; }
+  .goal.met .val { color: #8fe0a0; font-weight: 700; }
+  .goal.met .meter i { background: #6fd08a; }
+  .goal.over .val { color: #ff7a66; font-weight: 700; }
+  .goal.over .meter i { background: #d0483c; }
+  #hud hr { border: 0; border-top: 1px solid #2f383e; margin: 6px 0 8px; }
+  #m-water i { background: #6fc3ff; }
+  #essence { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #2a3136; margin: 3px 0 8px; }
+  #essence i { display: block; height: 100%; transition: width .1s linear; }
+
+  /* help and result, left */
+  #help { left: 12px; top: 12px; max-width: 300px; }
+  #help h1 { font-size: 14px; margin: 0 0 4px; }
+  #help p { margin: 4px 0; opacity: .78; }
+  #help b.m { color: var(--moon); } #help b.e { color: var(--ember); } #help b.s { color: var(--sun); }
+  #result { left: 12px; top: 12px; width: 290px; }
+  #r-stars { font-size: 34px; letter-spacing: 4px; color: #ffd24a; line-height: 1.1; }
+  #r-remark { font-style: italic; opacity: .85; margin: 4px 0 10px; }
+  #r-why { opacity: .6; margin: 0 0 4px; }
+  #r-goals .ok span:last-child { color: #8fe0a0; } #r-goals .bad span:last-child { color: #ff7a66; }
+  #result .rowb { display: flex; gap: 8px; margin-top: 12px; }
+  #result button { flex: 1; }
+  #r-next { background: #2f5a3a; border-color: #8fe0a0; }
+
+  /* the bench, bottom */
+  #bar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 10px; }
+  #bar .rowb { display: flex; gap: 8px; align-items: stretch; }
+  #bar .rowb > button { flex: 1; touch-action: none; }
+  .lt { display: flex; flex-direction: column; gap: 3px; width: 150px; padding: 6px 9px 4px; border-radius: 10px; background: #1b2226; border-left: 4px solid var(--c); }
+  .lt span { display: flex; justify-content: space-between; font-weight: 600; }
+  .lt b { color: var(--c); }
+  .lt input { width: 100%; margin: 0; accent-color: var(--c); cursor: pointer; }
+  #mixbox { display: flex; align-items: center; gap: 10px; width: 236px; padding: 0 4px; }
+  #swatch { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #2a3136; transition: background .2s, box-shadow .2s; }
+  #t-mix { font-weight: 600; } #t-power { display: block; opacity: .7; font-size: 11.5px; } #t-power.warn { opacity: 1; }
+  #btn-water { min-width: 140px; }
+  #btn-water.on { background: #1f5f8f; border-color: #6fc3ff; }
+  #btn-light.on { background: #4a4526; border-color: #e8d48a; }
+  #btn-prune.on { background: #7a2f2a; border-color: #ff8a7a; }
+  #btn-present { background: #2f4a5a; }
+  #toast { position: fixed; left: 50%; top: 20%; transform: translateX(-50%); z-index: 6; font: 700 22px system-ui, sans-serif; color: #fff; text-shadow: 0 2px 10px #000; opacity: 0; transition: opacity .25s; pointer-events: none; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="glow"></div>
+<canvas id="overlay"></canvas>
+<div id="toast"></div>
+
+<div id="help" class="panel">
+  <h1>Loop Demo 2 · the apprentice's bench</h1>
+  <p>Every plant starts as the same seedling. What it becomes depends on the <b>light you grow it under</b>, and it only grows with <b>light and water together</b>.</p>
+  <p><b class="m">Moonlight</b> grows Moonreed: tall, narrow, few branches.<br>
+     <b class="e">Emberlight</b> grows Emberthorn: low, sprawling, thick with leaves.<br>
+     <b class="s">Sunlight</b> grows Sunbloom: a round bush that sets blooms.</p>
+  <p>Mix them and you get something in between. Change the mix as it grows: what has grown stays, new growth follows the new light.</p>
+  <p><b>Light essence</b> is your budget. It burns whenever the lights are on, growing or not. When it is gone the plant is judged.</p>
+  <p><b>Heat</b> builds when total power goes past 100% (faster growth, poor value) or when you light a dry pot. At full heat leaves scorch, and scorched leaves cost points. Shears can cut them off.</p>
+  <p><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> light full/off (<kbd>Shift</kbd> half) · <kbd>Space</kbd> water · <kbd>L</kbd> lights off/on · <kbd>P</kbd> prune · <kbd>Enter</kbd> present · <kbd>R</kbd> restart<br>Drag to orbit: the light shines from where you look. Wheel to zoom.</p>
+</div>
+
+<div id="result" class="panel" hidden>
+  <p id="r-why"></p>
+  <div id="r-stars"></div>
+  <h2 id="r-grade"></h2>
+  <p id="r-remark"></p>
+  <div id="r-goals"></div>
+  <div class="rowb">
+    <button id="r-again">↺ Grow it again</button>
+    <button id="r-next">Next commission ›</button>
+  </div>
+</div>
+
+<div id="top" class="panel">
+  <span>✨ Light essence</span><div class="meter" id="m-mana"><i></i></div><span id="t-mana">100%</span>
+  <span>♨️ Heat</span><div class="meter" id="m-heat"><i></i></div><span id="t-heat">cool</span>
+</div>
+
+<div id="hud" class="panel">
+  <div id="o-kicker"></div>
+  <h2 id="o-title"></h2>
+  <p id="o-text"></p>
+  <div id="o-goals"></div>
+  <hr>
+  <div class="row"><span class="lab">Growth</span><span id="t-growth">0%</span></div>
+  <div class="meter" id="m-growth"><i></i></div>
+  <div class="row"><span class="lab">Water in pot</span><span id="t-water">0%</span></div>
+  <div class="meter" id="m-water"><i></i></div>
+  <div class="row"><span class="lab">Made of</span><span class="lab">moon · ember · sun</span></div>
+  <div id="essence"><i style="background:var(--moon)"></i><i style="background:var(--ember)"></i><i style="background:var(--sun)"></i></div>
+  <div class="row"><span class="lab">Size</span><span id="t-size"></span></div>
+  <div class="row"><span id="t-count"></span></div>
+</div>
+
+<div id="bar" class="panel">
+  <div class="rowb">
+    <label class="lt" style="--c:var(--moon)"><span>🌙 Moonlight<b id="v0">0%</b></span><input type="range" id="s0" min="0" max="100" step="5" value="0"></label>
+    <label class="lt" style="--c:var(--ember)"><span>🔥 Emberlight<b id="v1">0%</b></span><input type="range" id="s1" min="0" max="100" step="5" value="0"></label>
+    <label class="lt" style="--c:var(--sun)"><span>☀️ Sunlight<b id="v2">0%</b></span><input type="range" id="s2" min="0" max="100" step="5" value="0"></label>
+    <div id="mixbox"><i id="swatch"></i><div><span id="t-mix"></span><small id="t-power"></small></div></div>
+  </div>
+  <div class="rowb">
+    <button id="btn-water">💧 Water<small>tap or hold · Space</small></button>
+    <button id="btn-light">💡 Lights: on<small>L</small></button>
+    <button id="btn-prune">✂️ Prune: off<small>P</small></button>
+    <button id="btn-present">🎁 Present<small>Enter</small></button>
+    <button id="btn-reset">↺ Restart<small>R</small></button>
+  </div>
+</div>
+
+<script type="module" src="./game.js"></script>
+</body>
+</html>

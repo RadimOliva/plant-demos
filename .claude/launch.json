@@ -18,6 +18,15 @@
         "8742"
       ],
       "port": 8742
+    },
+    {
+      "name": "loopdemo2",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "LoopDemo2/serve.py",
+        "8743"
+      ],
+      "port": 8743
     }
   ]
 }
