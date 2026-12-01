@@ -1,6 +1,5 @@
-// Loop Demo 2: the apprentice's bench. One seedling, three coloured lights, water, shears, and a commission to fill.
-// Built on Loop Demo 1 (same stage, water, pruning and live growth), but the plant is no longer one species:
-// every shoot, leaf and bloom takes its form from the light mix that was shining when it was made.
+// Loop Demo 2: the core growth loop. One seedling, one lamp overhead that mixes three colours of light, water, and shears.
+// Every shoot, leaf and bloom takes its form from the light mix that was shining when it was made.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -15,14 +14,6 @@ import { shared, mulberry32, bladeGeometry, organMaterial, organMatrix } from '.
 // ------------------------------------------------------------------------------------------------
 // TUNING. Every number worth arguing about lives here. Distances are in scene units (pot is ~0.9 wide).
 const T = {
-  // light essence (the budget for one plant) and heat
-  manaRate: 1 / 75,   // essence burnt per second at 100% total power (three lights at full = 300%)
-  safePower: 1.05,    // total power above this is overcharge
-  overGain: 0.4,      // growth gained per 100% of power past 100% (so 300% power grows x1.8, for x3 the essence)
-  heatUp: 0.16,       // heat per second per 100% of overcharge
-  heatDry: 0.15,      // heat per second while the lights are on over a dry pot
-  heatCool: 0.14,     // heat lost per second otherwise
-  scorchRate: 0.5,    // leaf scorch per second while heat is at its maximum
   // blooms
   bloomP: 0.12,       // chance of a bloom at a new node under pure sunlight; falls with the square of the sun share
   crownFrom: 0.3,     // a branch that finishes with at least this share of sunlight may end in a large bloom
@@ -38,18 +29,17 @@ const T = {
   lowWater: 0.2,      // below this pot level growth slows toward zero
   soakDelay: 2.0,     // a dry pot takes this long after water lands before growth starts (s)
   driveSmooth: 0.25,  // how softly growth follows the water at the roots (s)
-  // light beam (the lamp sits at the camera)
+  // the lamp: one point above the plant, shining straight down
+  lampMin: 4.2,       // lowest the lamp hangs (scene height)
+  lampGap: 1.9,       // it rises to stay at least this far above the top of the plant
+  lampBright: 1.3,    // how bright the lit plant looks
   idealDist: 3.6,     // full strength up to here
   falloff: 6.0,       // larger = light reaches further
   lightMemory: 2.5,   // seconds over which a shoot averages its light (drives leaf size, branching, reach)
-  coneIn: 0.2, coneOut: 0.42, // lamp beam (radians from the view centre)
-  shade: 0.05,        // light left on the side of the plant facing away from the lamp
+  coneIn: 0.5, coneOut: 0.9, // lamp beam (radians from straight down)
   reach: [0.7, 1.25], // how far a branch extends (x its nominal length) in the dark / fully lit
   litDone: 0.45,      // a branch that runs out of reach in less light than this waits for more; above it, it is finished
-  burnDist: 1.9,      // closer than this scorches
-  burnRate: 1.1,      // scorch per second at point-blank
-  dryBurn: 3,         // scorch multiplier while the pot is empty
-  photo: 0.06,        // how hard shoots bend toward the lamp
+  photo: 0.02,        // how hard shoots bend toward the lamp
   // growth
   speed: 0.09,        // shoot length per second at full water and light, before the age multiplier
   ageBoost: 2.2, ageMature: 0.9, midAge: 24, // rate starts at ageBoost, falls to ageMature once midAge of shoot has grown
@@ -69,7 +59,6 @@ const POT = { soilY: 0.6, soilR: 0.41 };
 const UP = new THREE.Vector3(0, 1, 0);
 const sstep = THREE.MathUtils.smoothstep, clamp = THREE.MathUtils.clamp;
 const $ = (id) => document.getElementById(id);
-const phone = matchMedia('(max-width: 720px)'); // the phone layout in index.html uses the same query
 // Quality tier, as in the Lab bench (Lab/LOG.md, entry 06). Phones get "mobile": leaf patterns painted once into textures instead of
 // computed per pixel, no screen-wide passes (occlusion, bloom, vignette, grain), plain soft shadows, pixel ratio capped at 1.5.
 // Force either with ?tier=mobile or ?tier=desktop.
@@ -131,10 +120,18 @@ key.shadow.camera.updateProjectionMatrix();
 key.shadow.bias = -0.0003; key.shadow.normalBias = 0.03; key.shadow.radius = MOBILE ? 2.5 : 9; key.shadow.blurSamples = 20;
 scene.add(key, key.target, rim, rim.target, hemi);
 
-// the lamp: rides on the camera
-const lamp = new THREE.SpotLight('#ffdcae', 0, 0, T.coneOut, 0.6, 2);
-lamp.position.set(0, 0, 0); lamp.target.position.set(0, 0, -1);
-camera.add(lamp, lamp.target);
+// the lamp: a single point overhead, shining straight down. All three colours come from here.
+const LAMP = new THREE.Vector3(0, T.lampMin, 0), DOWN = new THREE.Vector3(0, -1, 0);
+const lamp = new THREE.SpotLight('#ffdcae', 0, 0, 0.8, 0.7, 2);
+const bulbMat = new THREE.MeshBasicMaterial({ color: '#222222' });
+const lampRig = new THREE.Group();
+{
+  lamp.target.position.set(0, -1, 0);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), bulbMat);
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.2, 32, 1, true), new THREE.MeshStandardMaterial({ color: '#20272c', roughness: 0.6, metalness: 0.4, side: THREE.DoubleSide, envMapIntensity: ENV }));
+  shade.position.y = 0.09;
+  lampRig.add(lamp, lamp.target, bulb, shade); lampRig.position.copy(LAMP); scene.add(lampRig);
+}
 
 {
   const c = document.createElement('canvas'); c.width = c.height = 512;
@@ -372,27 +369,22 @@ scene.add(plantMesh.group);
 // ------------------------------------------------------------------------------------------------
 // Plant simulation. A branch is a polyline that only ever gets longer at its tip. Nodes along it carry
 // a leaf, maybe a bloom, and a dormant bud. Buds wake once the tip has moved on (or the tip is cut or burnt off).
-const sim = { seed: 1, rnd: Math.random, branches: [], root: null, time: 0, drive: 0, health: 1, dirty: true, lamp: true, prune: false,
-  lights: [0, 0, 0], // the three sliders, 0..1 each
-  P: 0,              // total power actually shining (0 when the lights are switched off)
-  mix: [1 / 3, 1 / 3, 1 / 3], // share of each light; keeps its last value while the lights are off
-  gain: 0,           // growth multiplier from the power
-  mana: 1, heat: 0,
-  avgLight: 0, nearest: 99, burning: false, height: 0, cx: 0, cz: 0, growing: 0, waiting: 0, grownTotal: 0 };
+const sim = { seed: 1, rnd: Math.random, branches: [], root: null, time: 0, drive: 0, health: 1, dirty: true, prune: false,
+  lamp: true,        // the switch
+  mix: [1 / 3, 1 / 3, 1 / 3], // share of each light: where the knob sits in the triangle. Always adds up to 1.
+  P: 0,              // 1 while the lamp is on, else 0
+  height: 0, grownTotal: 0 };
 let H = null; // growth habit for the current mix
 let Q = null; // what a stretch of stem grown right now remembers: { m: mix, w: wood colour, s: shoot colour }
 const ageRate = () => T.ageBoost + (T.ageMature - T.ageBoost) * clamp(sim.grownTotal / T.midAge, 0, 1);
 const mixColor = new THREE.Color();
 
 function setMix() {
-  const L = sim.lights, P = L[0] + L[1] + L[2], on = sim.lamp && game.state === 'grow';
-  sim.P = on ? P : 0;
-  if (P > 0.001) sim.mix = L.map((x) => x / P);
-  sim.gain = sim.P <= 1 ? sim.P : 1 + T.overGain * (sim.P - 1);
+  sim.P = sim.lamp ? 1 : 0;
   H = blend(FAM.map((f) => f.habit), sim.mix);
   Q = { m: sim.mix.slice(), w: blendColor(FAM.map((f) => f.wood), sim.mix), s: blendColor(FAM.map((f) => f.shoot), sim.mix) };
   blendColor(FAM.map((f) => f.css), sim.mix, mixColor);
-  drawMix(P);
+  drawMix();
 }
 
 function makeBranch(parent, attachS, origin, dir, order, maxLen) {
@@ -485,12 +477,12 @@ function crown(b) {
 
 function newPlant(seed) {
   sim.seed = seed; sim.rnd = mulberry32(seed);
-  sim.branches = []; sim.drive = 0; sim.health = 1; sim.grownTotal = 0; sim.mana = 1; sim.heat = 0; sim.height = 0;
+  sim.branches = []; sim.drive = 0; sim.health = 1; sim.grownTotal = 0; sim.height = 0;
   water.queue.length = 0; water.flow = 0; water.held = false; water.burst = 0;
   water.level = 0; water.landing = 0; water.soak = 0; // every new plant starts in a dry pot
   for (const d of debris) { scene.remove(d.g); d.pm.dispose(); }
   debris.length = 0;
-  sim.lights = [0, 0, 0]; sim.mix = [1 / 3, 1 / 3, 1 / 3]; sim.lamp = true; // the seedling itself is an even blend of all three
+  sim.mix = [1 / 3, 1 / 3, 1 / 3]; sim.lamp = true; // the seedling itself is an even blend of all three
   setMix();
   const rnd = sim.rnd;
   sim.root = makeBranch(null, 0, new THREE.Vector3((rnd() - 0.5) * 0.06, POT.soilY - 0.02, (rnd() - 0.5) * 0.06),
@@ -500,56 +492,21 @@ function newPlant(seed) {
   sim.dirty = true;
 }
 
-const camFwd = new THREE.Vector3();
+// How much light reaches a point: full strength near the lamp, fading with distance and toward the edge of the beam.
 function lightAt(p, toLamp) {
-  const d = _p.subVectors(camera.position, p).length();
+  const d = _p.subVectors(LAMP, p).length();
   toLamp.copy(_p).multiplyScalar(1 / Math.max(d, 1e-4));
-  if (sim.P <= 0) return { d, L: 0 };
+  if (sim.P <= 0) return 0;
   const base = d <= T.idealDist ? 1 : 1 / (1 + ((d - T.idealDist) / T.falloff) ** 2);
-  // the beam: a spot around the centre of the view. Close = a small hot spot, far = wide but weak.
-  const cone = sstep(-toLamp.dot(camFwd), Math.cos(T.coneOut), Math.cos(T.coneIn));
-  // which side of the plant this tip is on. Tips near the middle count as lit from anywhere,
-  // tips out on a side are lit only if that side faces the lamp (or the lamp is overhead).
-  const ox = p.x - sim.cx, oz = p.z - sim.cz;
-  const h = Math.hypot(ox, oz), dotH = h > 1e-4 ? (ox * toLamp.x + oz * toLamp.z) / h : 0;
-  const side = T.shade + (1 - T.shade) * sstep(dotH + toLamp.y, -0.2, 0.7);
-  const facing = 1 + (side - 1) * sstep(h, 0.1, 0.65);
-  const elev = 0.75 + 0.25 * clamp(toLamp.y * 2 + 0.5, 0, 1); // light from below counts for less
-  return { d, L: base * cone * facing * elev };
+  return base * sstep(-toLamp.dot(DOWN), Math.cos(T.coneOut), Math.cos(T.coneIn));
 }
-const burnRate = (d) => ((T.burnDist - d) / T.burnDist) * T.burnRate * (water.level <= 0 ? T.dryBurn : 1);
-
 function stepLight(dt) {
-  let sum = 0, cnt = 0, nearest = 99, burning = false, leaves = 0, burnSum = 0, waiting = 0, mx = 0, mz = 0;
-  for (const b of sim.branches) { const t = b.pts[b.pts.length - 1]; mx += t.x + b.pts[0].x; mz += t.z + b.pts[0].z; }
-  sim.cx = mx / (sim.branches.length * 2); sim.cz = mz / (sim.branches.length * 2);
-  const k = 1 - Math.exp(-dt / T.lightMemory), lit = sim.P > 0, hot = lit && sim.heat >= 1;
-  camera.getWorldDirection(camFwd);
+  const k = 1 - Math.exp(-dt / T.lightMemory), lit = sim.P > 0;
   for (const b of sim.branches) {
-    const { d, L } = lightAt(b.pts[b.pts.length - 1], b.toLamp);
-    b.lraw = L; b.lightNow = L * sim.gain;
-    if (lit) b.light += (Math.min(1, b.lightNow) - b.light) * k; // a shoot does not forget its light while the lamps are off
-    nearest = Math.min(nearest, d);
-    if (!b.dead && !b.done) { if (b.stalled) waiting++; else { sum += Math.min(1, b.lightNow); cnt++; } }
-    if (!b.dead) {
-      const rate = (lit && d < T.burnDist ? burnRate(d) : 0) + (hot && L > 0.15 ? T.scorchRate * 0.4 : 0);
-      if (rate > 0) {
-        b.burn = Math.min(1, b.burn + rate * dt); burning = true;
-        if (b.burn >= 1) { b.dead = true; releaseBuds(b); sim.dirty = true; } // tip burnt off
-      } else if (b.burn > 0) b.burn = Math.max(0, b.burn - 0.04 * dt);
-    }
-    for (const nd of b.nodes) {
-      const lf = nd.leaf; if (!lf) continue;
-      leaves++; burnSum += lf.burn;
-      const dl = camera.position.distanceTo(nd.pos);
-      nearest = Math.min(nearest, dl);
-      // too close scorches what is near; overheating scorches everything in the beam, some leaves sooner than others
-      const rate = (lit && dl < T.burnDist ? burnRate(dl) : 0) + (hot && L > 0.15 ? T.scorchRate * (0.15 + 1.7 * lf.seed) : 0);
-      if (rate > 0 && lf.burn < 1) { lf.burn = Math.min(1, lf.burn + rate * dt); burning = true; sim.dirty = true; }
-    }
+    const L = lightAt(b.pts[b.pts.length - 1], b.toLamp);
+    b.lraw = b.lightNow = L;
+    if (lit) b.light += (Math.min(1, L) - b.light) * k; // a shoot does not forget its light while the lamp is off
   }
-  sim.avgLight = cnt ? sum / cnt : 0; sim.growing = cnt; sim.waiting = waiting; sim.nearest = nearest; sim.burning = burning;
-  sim.health = 1 - 0.6 * (leaves ? burnSum / leaves : 0); // scorched foliage slows the whole plant
 }
 
 function stepGrowth(dt) {
@@ -581,36 +538,10 @@ function stepGrowth(dt) {
   sim.dirty = true;
 }
 
-// Light essence is the budget for one plant: it burns whenever the lights are on, growing or not.
-// Heat builds from overcharge (total power past 100%) and from lighting a dry pot. At full heat the leaves scorch.
-function stepEssence(dt) {
-  const P = sim.P, dry = water.level <= 0;
-  if (P > 0) {
-    sim.mana = Math.max(0, sim.mana - P * T.manaRate * dt);
-    if (sim.mana <= 0) { finish('spent'); return; }
-  }
-  const up = Math.max(0, P - T.safePower) * T.heatUp + (P > 0 && dry ? T.heatDry : 0);
-  sim.heat = clamp(sim.heat + (up > 0 ? up : -T.heatCool) * dt, 0, 1);
-}
-
-// What the master will judge. Lengths are in scene units; the HUD shows them x40 as centimetres.
-function measure() {
-  let top = POT.soilY, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, blooms = 0, leaves = 0, scorched = 0, len = 0;
-  const ess = [0, 0, 0];
-  for (const b of sim.branches) {
-    for (let i = 1; i < b.pts.length; i++) {
-      const p = b.pts[i], d = b.s[i] - b.s[i - 1], m = b.q[i].m;
-      ess[0] += d * m[0]; ess[1] += d * m[1]; ess[2] += d * m[2]; len += d;
-      if (p.y > top) top = p.y;
-      if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.z < z0) z0 = p.z; if (p.z > z1) z1 = p.z;
-    }
-    for (const nd of b.nodes) {
-      const lf = nd.leaf, fl = nd.flower;
-      if (lf) { if (lf.burn > 0.5) scorched++; else if (lf.g > 0.3 && nd.r < 0.04) leaves++; }
-      if (fl && fl.g >= 0.6 && (lf ? lf.burn : b.burn) < 0.5) blooms++;
-    }
-  }
-  return { height: top - POT.soilY, spread: Math.max(0, x1 - x0, z1 - z0), blooms, leaves, scorched, ess: len > 0 ? ess.map((e) => e / len) : [1 / 3, 1 / 3, 1 / 3], mana: sim.mana };
+function plantHeight() {
+  let top = POT.soilY;
+  for (const b of sim.branches) for (const p of b.pts) if (p.y > top) top = p.y;
+  return top - POT.soilY;
 }
 
 // Wood thickness follows how much plant hangs off it (pipe model), and never shrinks.
@@ -698,8 +629,6 @@ function snip() {
   tool.snip = 0.18;
   let n = 0;
   for (const h of cuts) if (sim.branches.includes(h.b)) n += cutBranch(h.b, h.s);
-  if (cuts.some((h) => h.b === sim.root && h.s < sim.root.len * 0.5 && n > 6)) toast('Oops.');
-  else if (cuts.some((h) => h.b.spent)) toast('Cut twice: nothing will regrow here');
   return n;
 }
 function stepDebris(dt) {
@@ -773,144 +702,91 @@ function stepWater(dt) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// The game: commissions from the master. Each one is a list of goals, judged when the light essence runs out
-// (or when the player presents the plant early). A goal is [metric, 'min' | 'max', target].
-const METRICS = {
-  height: { label: 'Height', unit: ' cm', get: (s) => s.height * 40 },
-  spread: { label: 'Spread', unit: ' cm', get: (s) => s.spread * 40 },
-  blooms: { label: 'Open blooms', unit: '', get: (s) => s.blooms },
-  leaves: { label: 'Healthy leaves', unit: '', get: (s) => s.leaves },
-  moon: { label: 'Moon essence', unit: '%', get: (s) => s.ess[0] * 100 },
-  ember: { label: 'Ember essence', unit: '%', get: (s) => s.ess[1] * 100 },
-  sun: { label: 'Sun essence', unit: '%', get: (s) => s.ess[2] * 100 },
-};
-const ORDERS = [
-  { title: 'The Tower Window', text: 'Grow me a reed tall enough to reach the tower window. Moonlight pulls a plant upward.', goals: [['height', 'min', 130]] },
-  { title: 'A Posy for the Baker', text: 'She wants blooms, as many as the plant will carry. Only sunlight sets them.', goals: [['blooms', 'min', 22]] },
-  { title: 'The Hedge-Witch\'s Border', text: 'Wide and thick with leaves. Emberlight makes a plant sprawl and branch.', goals: [['spread', 'min', 105], ['leaves', 'min', 500]] },
-  { title: 'Lantern Tree', text: 'Tall, and lit with blooms. You will have to change the light as it grows.', goals: [['height', 'min', 125], ['blooms', 'min', 8]] },
-  { title: 'Hearth Bush', text: 'It must fit under the mantel: low, broad and flowering.', goals: [['height', 'max', 80], ['spread', 'min', 100], ['blooms', 'min', 30]] },
-  { title: 'Twilight Graft', text: 'Half moon, half ember, and still in bloom. Do not let any one light take over.', goals: [['moon', 'min', 35], ['ember', 'min', 35], ['blooms', 'min', 8]] },
-];
-const REMARKS = [
-  ['Rejected', 'This will not do. Compost it and start again.'],
-  ['Accepted', 'It will pass. Barely. Watch your light next time.'],
-  ['Fine work', 'Good. The customer will be pleased.'],
-  ['Masterwork', 'Hm. I could not have grown it better myself.'],
-];
-const game = { state: 'grow', index: 0, renown: 0, order: null, stats: null, rows: [] };
-
-function orderAt(i) {
-  const o = ORDERS[i % ORDERS.length], lap = Math.floor(i / ORDERS.length), hard = 1 + 0.12 * lap; // after the last one they come round again, harder
-  return { ...o, goals: o.goals.map(([k, kind, t]) => [k, kind, METRICS[k].unit === '%' || kind === 'max' ? t : Math.round(t * hard)]) };
-}
-function goalScore([key, kind, target], st) {
-  const v = METRICS[key].get(st);
-  return kind === 'min' ? clamp(v / target, 0, 1) : v <= target ? 1 : clamp(1 - (v - target) / (target * 0.5), 0, 1);
-}
-function judge(st) {
-  const goals = game.order.goals.map((g) => goalScore(g, st));
-  const scorch = Math.min(0.3, 0.6 * st.scorched / Math.max(1, st.leaves + st.scorched)); // scorched foliage costs up to 30 points
-  const total = clamp(goals.reduce((a, b) => a + b, 0) / goals.length - scorch, 0, 1);
-  return { goals, scorch, total, stars: total >= 0.97 ? 3 : total >= 0.8 ? 2 : total >= 0.6 ? 1 : 0 };
-}
-function loadOrder(i) {
-  game.index = Math.max(0, i); game.order = orderAt(game.index); game.state = 'grow';
-  $('o-kicker').textContent = `Commission ${game.index + 1} · renown ${'★'.repeat(Math.min(game.renown, 30)) || '—'}`;
-  $('o-title').textContent = game.order.title; $('o-text').textContent = `“${game.order.text}”`;
-  const box = $('o-goals'); box.textContent = '';
-  game.rows = game.order.goals.map(([k, kind, t]) => {
-    const row = document.createElement('div'); row.className = 'goal';
-    row.innerHTML = `<div class="row"><span class="lab"></span><span class="val"></span></div><div class="meter"><i></i></div>`;
-    row.querySelector('.lab').textContent = `${METRICS[k].label} ${kind === 'min' ? 'at least' : 'at most'} ${t}${METRICS[k].unit}`;
-    box.appendChild(row);
-    return row;
-  });
-  $('result').hidden = true; $('help').hidden = false;
-  controls.autoRotate = false;
-  newPlant(1 + Math.floor(Math.random() * 99999));
-  sliders.forEach((el, k) => { el.value = 0; $('v' + k).textContent = '0%'; });
-  setLamp(true); setPrune(false);
-  hudT = 0;
-  frameView();
-}
-function finish(why) {
-  if (game.state !== 'grow') return;
-  game.state = 'done';
-  waterUp(); water.burst = 0; setPrune(false); setMix();
-  const st = game.stats = measure(), res = judge(st), o = game.order;
-  if (res.stars) game.renown += res.stars;
-  $('r-why').textContent = why === 'spent' ? 'The light essence is spent. The plant sets.' : 'You present the plant.';
-  $('r-stars').textContent = '★'.repeat(res.stars) + '☆'.repeat(3 - res.stars);
-  $('r-grade').textContent = `${REMARKS[res.stars][0]} · ${Math.round(res.total * 100)} / 100`;
-  $('r-remark').textContent = `“${REMARKS[res.stars][1]}”`;
-  const list = $('r-goals'); list.textContent = '';
-  const line = (a, b, ok) => { const d = document.createElement('div'); d.className = 'row' + (ok ? ' ok' : ' bad'); d.innerHTML = '<span></span><span></span>'; d.children[0].textContent = a; d.children[1].textContent = b; list.appendChild(d); };
-  o.goals.forEach(([k, kind, t], i) => {
-    const M = METRICS[k];
-    line(`${M.label} ${kind === 'min' ? '≥' : '≤'} ${t}${M.unit}`, `${Math.round(M.get(st))}${M.unit} · ${Math.round(res.goals[i] * 100)}%`, res.goals[i] >= 0.999);
-  });
-  line('Scorched leaves', st.scorched ? `${st.scorched} · −${Math.round(res.scorch * 100)}` : 'none', !st.scorched);
-  line('Essence left over', `${Math.round(st.mana * 100)}%`, true);
-  $('r-next').hidden = !res.stars;
-  $('result').hidden = false; $('help').hidden = true;
-  controls.autoRotate = true; controls.autoRotateSpeed = 1.6;
-  toast(res.stars ? REMARKS[res.stars][0] : 'Rejected');
-  frameView();
-}
-
-// ------------------------------------------------------------------------------------------------
 // Input
 const btnWater = $('btn-water'), btnLight = $('btn-light'), btnPrune = $('btn-prune');
-const sliders = [0, 1, 2].map((i) => $('s' + i));
-function waterDown() { if (water.held || game.state !== 'grow') return; water.held = true; water.heldT = 0; btnWater.classList.add('on'); }
+function waterDown() { if (water.held) return; water.held = true; water.heldT = 0; btnWater.classList.add('on'); }
 function waterUp() { if (!water.held) return; water.held = false; water.burst = Math.max(0, T.tapTime - water.heldT); btnWater.classList.remove('on'); }
 btnWater.addEventListener('pointerdown', (e) => { e.preventDefault(); waterDown(); });
 addEventListener('pointerup', waterUp); addEventListener('pointercancel', waterUp); addEventListener('blur', waterUp);
 btnWater.addEventListener('contextmenu', (e) => e.preventDefault());
 
-function setLight(i, v) {
-  if (game.state !== 'grow') return;
-  sim.lights[i] = clamp(Math.round(v * 20) / 20, 0, 1);
-  sliders[i].value = Math.round(sim.lights[i] * 100); $('v' + i).textContent = sliders[i].value + '%';
-  setMix();
+// The light mixer: a triangle with one knob in it. Each corner is one light at 100%, the centre is an even mix of all three,
+// the middle of a side is half and half of the two lights at its ends. TRI holds the corners in the pad's own 200 x 200 box
+// (moon on top, ember bottom left, sun bottom right); index.html sizes the pad to match.
+const pad = $('tri'), knob = $('knob'), PAD_W = 200, PAD_H = 200;
+const TRI = [[100, 40], [28, 164], [172, 164]];
+const triDet = (TRI[1][1] - TRI[2][1]) * (TRI[0][0] - TRI[2][0]) + (TRI[2][0] - TRI[1][0]) * (TRI[0][1] - TRI[2][1]);
+function triWeights(x, y) {
+  const a = ((TRI[1][1] - TRI[2][1]) * (x - TRI[2][0]) + (TRI[2][0] - TRI[1][0]) * (y - TRI[2][1])) / triDet;
+  const b = ((TRI[2][1] - TRI[0][1]) * (x - TRI[2][0]) + (TRI[0][0] - TRI[2][0]) * (y - TRI[2][1])) / triDet;
+  return [a, b, 1 - a - b];
 }
-sliders.forEach((el, i) => {
-  el.addEventListener('input', () => setLight(i, el.value / 100));
-  el.addEventListener('pointerup', () => el.blur()); // keep the keyboard for the game, not the slider
-  el.addEventListener('wheel', (e) => { e.preventDefault(); setLight(i, sim.lights[i] - Math.sign(e.deltaY) * 0.05); }, { passive: false });
-});
-function setLamp(on) { sim.lamp = on; btnLight.classList.toggle('on', on); btnLight.querySelector('.tx').textContent = `Lights: ${on ? 'on' : 'off'}`; setMix(); }
+const SNAPS = [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5]]; // the knob settles on these when it is close
+function setMixTo(w) {
+  let m = w.map((x) => Math.max(0, x)); // outside the triangle: pull back to the nearest edge or corner
+  const sum = m[0] + m[1] + m[2] || 1; m = m.map((x) => x / sum);
+  for (const sn of SNAPS) if (Math.max(Math.abs(m[0] - sn[0]), Math.abs(m[1] - sn[1]), Math.abs(m[2] - sn[2])) < 0.035) m = sn.slice();
+  sim.mix = m; setMix();
+}
+{ // paint the triangle once: every point shows the colour of the mix it stands for
+  const S = 2, cv = $('tri-cv'); cv.width = PAD_W * S; cv.height = PAD_H * S;
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(cv.width, cv.height), d = img.data;
+  const rgb = FAM.map((f) => [1, 3, 5].map((i) => parseInt(f.css.slice(i, i + 2), 16)));
+  for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+    const w = triWeights((x + 0.5) / S, (y + 0.5) / S), edge = Math.min(w[0], w[1], w[2]), o = (y * cv.width + x) * 4;
+    if (edge < -0.02) continue;
+    for (let c = 0; c < 3; c++) d[o + c] = rgb[0][c] * w[0] + rgb[1][c] * w[1] + rgb[2][c] * w[2];
+    d[o + 3] = 255 * clamp(1 + edge / 0.02, 0, 1); // soft edge
+  }
+  ctx.putImageData(img, 0, 0);
+}
+{
+  let drag = false;
+  const at = (e) => { const r = pad.getBoundingClientRect(); setMixTo(triWeights((e.clientX - r.left) * PAD_W / r.width, (e.clientY - r.top) * PAD_H / r.height)); };
+  pad.addEventListener('pointerdown', (e) => { e.preventDefault(); drag = true; pad.setPointerCapture(e.pointerId); at(e); });
+  pad.addEventListener('pointermove', (e) => { if (drag) at(e); });
+  const end = () => { drag = false; };
+  pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
+}
+// Whole percentages that always add up to 100.
+function percents(m) {
+  const raw = m.map((x) => x * 100), out = raw.map(Math.floor);
+  for (let left = 100 - out[0] - out[1] - out[2]; left > 0; left--) {
+    let best = 0; for (let i = 1; i < 3; i++) if (raw[i] - out[i] > raw[best] - out[best]) best = i;
+    out[best]++; raw[best] = out[best];
+  }
+  return out;
+}
+// Show the current mix on the control: where the knob sits, its colour, and the three percentages.
+function drawMix() {
+  const m = sim.mix, css = '#' + mixColor.getHexString();
+  knob.style.left = (m[0] * TRI[0][0] + m[1] * TRI[1][0] + m[2] * TRI[2][0]) / PAD_W * 100 + '%';
+  knob.style.top = (m[0] * TRI[0][1] + m[1] * TRI[1][1] + m[2] * TRI[2][1]) / PAD_H * 100 + '%';
+  percents(m).forEach((v, i) => { $('pc' + i).textContent = v + '%'; });
+  document.documentElement.style.setProperty('--mix', css);
+  $('mixer').classList.toggle('off', !sim.lamp);
+  btnLight.setAttribute('aria-checked', sim.lamp);
+}
+function setLamp(on) { sim.lamp = on; setMix(); }
 function setPrune(on) {
-  sim.prune = on && game.state === 'grow'; btnPrune.classList.toggle('on', sim.prune); btnPrune.querySelector('.tx').textContent = `Prune: ${sim.prune ? 'on' : 'off'}`;
-  // while pruning, the left button belongs to the shears; orbit with the right button
-  controls.mouseButtons = { LEFT: sim.prune ? null : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
-  controls.touches = { ONE: sim.prune ? null : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE }; // on a phone: one finger cuts, two orbit
-  renderer.domElement.style.cursor = sim.prune ? 'none' : 'grab';
+  sim.prune = on; btnPrune.classList.toggle('on', on);
+  // while pruning, the left button (or one finger) belongs to the shears; orbit with the right button (or two fingers)
+  controls.mouseButtons = { LEFT: on ? null : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  controls.touches = { ONE: on ? null : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+  renderer.domElement.style.cursor = on ? 'none' : 'grab';
 }
+function restart() { newPlant(1 + Math.floor(Math.random() * 99999)); setPrune(false); hudT = 0; }
 btnLight.onclick = () => setLamp(!sim.lamp);
 btnPrune.onclick = () => setPrune(!sim.prune);
-$('btn-present').onclick = () => finish('present');
-$('btn-reset').onclick = $('r-again').onclick = () => loadOrder(game.index);
-$('r-next').onclick = () => loadOrder(game.index + 1);
-// Phone only: the how-to-play text is a sheet behind the ? button (shown once on the first visit), and the commission card folds its details away.
-const closeHelp = () => { document.body.classList.remove('help-open'); try { localStorage.setItem('ld2-help-seen', '1'); } catch {} };
-$('btn-help').onclick = (e) => { e.stopPropagation(); document.body.classList.toggle('help-open'); };
-$('help-close').onclick = closeHelp;
-try { if (!localStorage.getItem('ld2-help-seen')) document.body.classList.add('help-open'); } catch {}
-$('hud').onclick = () => { if (!phone.matches) return; const open = $('hud').classList.toggle('open'); $('o-chev').textContent = open ? 'less ▴' : 'details ▾'; frameView(); };
+$('btn-reset').onclick = restart;
 addEventListener('keydown', (e) => {
   if (e.repeat) { if (e.code === 'Space') e.preventDefault(); return; }
   if (e.code === 'Space') { e.preventDefault(); waterDown(); }
-  else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') { // 1 2 3: light full or off; with Shift: half
-    const i = +e.code.slice(5) - 1; setLight(i, e.shiftKey ? 0.5 : sim.lights[i] > 0 ? 0 : 1);
-  }
+  else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') setMixTo([0, 1, 2].map((i) => (i === +e.code.slice(5) - 1 ? 1 : 0))); // 1 2 3: one light alone
+  else if (e.code === 'Digit0') setMixTo([1, 1, 1]);
   else if (e.key === 'l' || e.key === 'L') setLamp(!sim.lamp);
   else if (e.key === 'p' || e.key === 'P') setPrune(!sim.prune);
-  else if (e.key === 'r' || e.key === 'R') loadOrder(game.index);
-  else if (e.key === 'Enter') { if (game.state === 'grow') finish('present'); else loadOrder(game.index + ($('r-next').hidden ? 0 : 1)); }
-  else if (e.key === '[') loadOrder(game.index - 1);
-  else if (e.key === ']') loadOrder(game.index + 1);
+  else if (e.key === 'r' || e.key === 'R') restart();
 });
 addEventListener('keyup', (e) => { if (e.code === 'Space') waterUp(); });
 addEventListener('pointermove', (e) => {
@@ -920,11 +796,8 @@ addEventListener('pointermove', (e) => {
 renderer.domElement.addEventListener('pointerdown', (e) => { if (sim.prune && e.button === 0) { mouse.x = e.clientX; mouse.y = e.clientY; placeTool(); snip(); } });
 renderer.domElement.addEventListener('pointerleave', () => { mouse.over = false; });
 
-let toastT = 0;
-function toast(msg) { const el = $('toast'); el.textContent = msg; el.style.opacity = 1; toastT = 1.8; }
-
 // ------------------------------------------------------------------------------------------------
-// Overlay (shears) and HUD
+// Overlay (shears)
 const overlay = $('overlay'), octx = overlay.getContext('2d');
 function placeTool() {
   const a = T.tremor + tool.shake, t = sim.time;
@@ -947,51 +820,6 @@ function drawOverlay() {
     octx.beginPath(); octx.arc(h.x, h.y, 4.5, 0, 6.283); octx.fill(); octx.stroke();
   }
 }
-// The readout next to the sliders: what the current mix is, and how hard the lights are being pushed.
-function drawMix(P) {
-  const pct = Math.round(P * 100), over = P > T.safePower, css = '#' + mixColor.getHexString();
-  $('swatch').style.background = P > 0 ? css : '#2a3136';
-  $('swatch').style.boxShadow = P > 0 && sim.P > 0 ? `0 0 ${8 + 10 * Math.min(P, 2)}px ${css}` : 'none';
-  const parts = FAM.map((f, i) => [sim.lights[i] / (P || 1), f.plant]).filter((x) => x[0] > 0.02).sort((a, b) => b[0] - a[0]);
-  $('t-mix').textContent = P <= 0 ? 'All lights at zero' : parts.map(([w, n]) => `${Math.round(w * 100)}% ${n}`).join(' · ');
-  const tp = $('t-power');
-  tp.textContent = P <= 0 ? 'nothing grows without light' : !sim.lamp ? `power ${pct}% · switched off` : over ? `power ${pct}% · OVERCHARGE: faster, hotter, wasteful` : `power ${pct}%`;
-  tp.className = over && sim.lamp ? 'warn' : '';
-  document.documentElement.style.setProperty('--glow', css);
-}
-let hudT = 0;
-const pctW = (el, v) => { el.firstChild.style.width = clamp(v, 0, 1) * 100 + '%'; };
-function drawHud(dt) {
-  hudT -= dt; if (hudT > 0) return; hudT = 0.1;
-  if (game.state === 'grow') game.stats = measure();
-  const st = game.stats, dry = water.level <= 0, lit = sim.P > 0;
-  sim.height = st.height;
-  game.order.goals.forEach((g, i) => {
-    const [k, kind, t] = g, M = METRICS[k], v = M.get(st), row = game.rows[i], sc = goalScore(g, st), met = sc >= 0.999;
-    row.querySelector('.val').textContent = `${Math.round(v)}${M.unit}${met ? ' ✓' : ''}`;
-    row.classList.toggle('met', met); row.classList.toggle('over', kind === 'max' && !met);
-    pctW(row.querySelector('.meter'), kind === 'min' ? v / t : v / (t * 1.5));
-  });
-  $('t-mana').textContent = Math.round(sim.mana * 100) + '%';
-  pctW($('m-mana'), sim.mana); $('m-mana').classList.toggle('low', sim.mana < 0.2);
-  const hot = sim.heat >= 1;
-  $('t-heat').textContent = hot ? 'SCORCHING' : sim.heat > 0.02 ? (lit && dry ? 'dry pot under light' : sim.P > T.safePower ? 'overcharge' : 'cooling') : 'cool';
-  $('t-heat').className = sim.heat > 0.6 ? 'warn' : '';
-  pctW($('m-heat'), sim.heat); $('m-heat').classList.toggle('hot', sim.heat > 0.6);
-  const growth = sim.drive * sim.avgLight * sim.health;
-  $('t-growth').textContent = Math.round(growth * 100) + '%' + (game.state !== 'grow' ? '' : dry ? ' · needs water' : !lit ? ' · needs light' : sim.growing ? '' : sim.waiting ? ' · light another side' : ' · fully grown');
-  pctW($('m-growth'), growth);
-  $('t-water').textContent = Math.round(water.level * 100) + '%' + (water.level >= 0.99 ? ' · full' : water.flow > 0 ? ' · pouring' : dry ? ' · dry' : water.soak < T.soakDelay ? ' · soaking in' : '');
-  $('t-water').className = dry && lit ? 'warn' : '';
-  pctW($('m-water'), water.level);
-  [...$('essence').children].forEach((el, i) => { el.style.width = st.ess[i] * 100 + '%'; });
-  $('t-size').textContent = `${Math.round(st.height * 40)} × ${Math.round(st.spread * 40)} cm`;
-  $('t-count').textContent = `${st.leaves} leaves · ${st.blooms} blooms${st.scorched ? ` · ${st.scorched} scorched` : ''}`;
-  $('t-count').className = st.scorched ? 'warn' : '';
-  const close = lit && sim.nearest < T.burnDist;
-  const glow = $('glow'); glow.classList.toggle('on', lit); glow.classList.toggle('hot', lit && (close || hot));
-  if (close && toastT <= 0) toast('Too close: the lamp is burning it');
-}
 
 // ------------------------------------------------------------------------------------------------
 // Frame
@@ -1002,24 +830,26 @@ function resizeCanvas() {
   camera.aspect = w / h;
   overlay.width = w * pr; overlay.height = h * pr; overlay.style.width = w + 'px'; overlay.style.height = h + 'px';
 }
-// Portrait screens are narrow, so widen the view until the pot and a spreading plant fit; and on a phone, centre the plant
-// in the gap between the readouts on top and the bench below instead of in the middle of the screen.
+// Portrait screens are narrow, so widen the view until the pot and a spreading plant fit. The plant is centred in the gap
+// between the light control on top and the buttons below, not in the middle of the screen.
+let gapFrac = 0.6; // share of the screen height that gap takes
 function frameView() {
   const w = Math.max(innerWidth, 320), h = Math.max(innerHeight, 240);
   camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(15)) * Math.max(1, 0.8 * h / w)));
-  let shift = 0;
-  if (phone.matches) {
-    const low = $('result').hidden ? $('bar') : $('result');
-    shift = Math.round(($('topstack').getBoundingClientRect().bottom - (h - low.getBoundingClientRect().top)) / 2);
-  }
+  const top = $('mixer').getBoundingClientRect().bottom, bottom = $('bar').getBoundingClientRect().top, shift = Math.round((top - (h - bottom)) / 2);
+  gapFrac = clamp((bottom - top) / h, 0.3, 1);
   if (shift) camera.setViewOffset(w, h, 0, -shift, w, h); else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 }
+// Camera distance at which the pot and the whole plant fit in that gap. The camera backs away by the same proportion as this
+// grows, so the plant stays in view as it gets taller while the player's own zoom is kept.
+const fitDistance = () => Math.max(2.3, POT.soilY + sim.height + 0.6) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * gapFrac);
+let fit = 0;
 function resize() { resizeCanvas(); frameView(); }
 addEventListener('resize', resize);
 
 const tmp = new THREE.Vector3(), lampCol = new THREE.Color();
-let lastT = performance.now();
+let lastT = performance.now(), hudT = 0;
 function frame() {
   requestAnimationFrame(frame);
   const now = performance.now(), dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
@@ -1030,21 +860,27 @@ function step(dt) {
   sim.time += dt;
   controls.update();
   camera.updateMatrixWorld();
-  stepWater(dt);
-  if (game.state === 'grow') { stepEssence(dt); stepLight(dt); stepGrowth(dt); }
+  stepWater(dt); stepLight(dt); stepGrowth(dt);
   stepDebris(dt);
   if (sim.dirty) { sim.dirty = false; updateRadii(); plantMesh.update(sim.branches); }
-  // keep the plant framed as it gets taller
-  const ty = POT.soilY + Math.max(0.45, sim.height * 0.42), dy = (ty - controls.target.y) * (1 - Math.exp(-dt / 1.5));
+  hudT -= dt;
+  if (hudT <= 0) { hudT = 0.1; sim.height = plantHeight(); btnWater.style.setProperty('--lvl', Math.round(water.level * 100) + '%'); } // the Water button doubles as the pot gauge
+  // keep the plant framed as it gets taller: aim at its middle, and back away as it outgrows the view
+  const ease = 1 - Math.exp(-dt / 1.5), dy = (Math.max(1.1, (POT.soilY + sim.height + 0.15) / 2) - controls.target.y) * ease;
   controls.target.y += dy; camera.position.y += dy;
-  // the lamp takes the colour of the mix (softened, so the plant's own colours stay readable); plain white for the judging
-  const judging = game.state !== 'grow', k = 1 - Math.exp(-dt / 0.15);
-  lamp.intensity += ((judging ? 34 : sim.P > 0 ? 30 + 25 * Math.min(1.6, sim.gain) : 0) - lamp.intensity) * k;
-  lamp.color.lerp(judging ? lampCol.set('#fff1dc') : lampCol.copy(mixColor).lerp(WHITE, 0.45), k);
+  const need = fitDistance(), next = fit ? fit + (need - fit) * ease : need;
+  camera.position.sub(controls.target).multiplyScalar(fit ? next / fit : need / camera.position.length()).add(controls.target);
+  fit = next;
+  // the lamp hangs overhead and moves up out of the way of a tall plant; its light takes the colour of the mix
+  // (softened, so the plant's own colours stay readable)
+  LAMP.y += (Math.max(T.lampMin, POT.soilY + sim.height + T.lampGap) - LAMP.y) * (1 - Math.exp(-dt / 1.5));
+  lampRig.position.copy(LAMP);
+  const k = 1 - Math.exp(-dt / 0.15), reach = LAMP.y - POT.soilY - sim.height * 0.5;
+  lamp.intensity += ((sim.P > 0 ? T.lampBright * reach * reach : 0) - lamp.intensity) * k;
+  lamp.color.lerp(lampCol.copy(mixColor).lerp(WHITE, 0.45), k);
+  bulbMat.color.lerp(sim.P > 0 ? lampCol.copy(mixColor).lerp(WHITE, 0.3).multiplyScalar(3) : lampCol.set('#222222'), k);
   tool.shake *= Math.exp(-dt / T.shakeDecay); tool.snip -= dt;
   if (sim.prune) { placeTool(); hits = mouse.over ? findCuts(tool.x, tool.y) : []; } else hits = [];
-  if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
-  drawHud(dt);
 }
 function render() {
   shared.uTime.value = sim.time; shared.uWindAmt.value = 1;
@@ -1058,24 +894,22 @@ function render() {
 }
 
 resize();
-loadOrder(clamp((+new URLSearchParams(location.search).get('order') || 1) - 1, 0, 99)); // ?order=4 opens the fourth commission
+restart();
 frame();
-// Handles for tuning from the console: __demo.T.manaRate = 1 / 90, and
-// __demo.auto([[20, [1, 0, 0]], [30, [0, 0.5, 0.5]]]) grows a plant on a light schedule ([seconds, [moon, ember, sun]]) with the pot kept full.
-window.__demo = { T, FAM, ORDERS, sim, game, water, camera, controls, newPlant, loadOrder, finish, measure, judge, setLight, setLamp, setPrune, snip, findCuts, cutBranch, tool, mouse, step, render, waterDown, waterUp, debris,
+// Handles for tuning from the console: __demo.T.speed = 0.2, and
+// __demo.auto([[20, [1, 0, 0]], [30, [0, 1, 1]]]) grows a plant on a light schedule ([seconds, [moon, ember, sun]]) with the pot kept full.
+window.__demo = { T, FAM, sim, water, camera, controls, LAMP, newPlant, restart, plantHeight, setMixTo, setLamp, setPrune, snip, findCuts, cutBranch, tool, mouse, step, render, waterDown, waterUp, debris,
   auto(plan, seed = 1) {
-    loadOrder(game.index); newPlant(seed);
+    newPlant(seed);
     for (const [secs, L] of plan) {
-      L.forEach((v, i) => setLight(i, v));
-      for (let i = 0; i < secs * 30 && game.state === 'grow'; i++) {
-        if (i % 10 === 0) { // follow the plant with the camera, as the live game does
-          const dy = POT.soilY + Math.max(0.45, measure().height * 0.42) - controls.target.y;
-          controls.target.y += dy; camera.position.y += dy; camera.updateMatrixWorld();
-        }
-        sim.time += 1 / 30; water.level = 1; water.soak = T.soakDelay; sim.drive = 1; stepEssence(1 / 30); stepLight(1 / 30); stepGrowth(1 / 30);
+      setMixTo(L);
+      for (let i = 0; i < secs * 30; i++) {
+        if (i % 10 === 0) { sim.height = plantHeight(); LAMP.y = Math.max(T.lampMin, POT.soilY + sim.height + T.lampGap); } // the lamp keeps clear of the plant, as in the live game
+        sim.time += 1 / 30; water.level = 1; water.soak = T.soakDelay; sim.drive = 1; stepLight(1 / 30); stepGrowth(1 / 30);
       }
     }
-    sim.dirty = true;
-    const st = measure();
-    return { cm: [Math.round(st.height * 40), Math.round(st.spread * 40)], blooms: st.blooms, leaves: st.leaves, scorched: st.scorched, ess: st.ess.map((e) => Math.round(e * 100)), mana: Math.round(sim.mana * 100), branches: sim.branches.length };
+    sim.dirty = true; sim.height = plantHeight();
+    let leaves = 0, blooms = 0;
+    for (const b of sim.branches) for (const nd of b.nodes) { if (nd.leaf) leaves++; if (nd.flower) blooms++; }
+    return { cm: Math.round(sim.height * 40), leaves, blooms, branches: sim.branches.length };
   } };
