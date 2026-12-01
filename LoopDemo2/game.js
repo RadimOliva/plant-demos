@@ -69,6 +69,7 @@ const POT = { soilY: 0.6, soilR: 0.41 };
 const UP = new THREE.Vector3(0, 1, 0);
 const sstep = THREE.MathUtils.smoothstep, clamp = THREE.MathUtils.clamp;
 const $ = (id) => document.getElementById(id);
+const phone = matchMedia('(max-width: 720px)'); // the phone layout in index.html uses the same query
 
 // ------------------------------------------------------------------------------------------------
 // Stage (trimmed copy of the Lab bench, dusk rig so the lamp reads clearly)
@@ -826,6 +827,7 @@ function loadOrder(i) {
   sliders.forEach((el, k) => { el.value = 0; $('v' + k).textContent = '0%'; });
   setLamp(true); setPrune(false);
   hudT = 0;
+  frameView();
 }
 function finish(why) {
   if (game.state !== 'grow') return;
@@ -849,6 +851,7 @@ function finish(why) {
   $('result').hidden = false; $('help').hidden = true;
   controls.autoRotate = true; controls.autoRotateSpeed = 1.6;
   toast(res.stars ? REMARKS[res.stars][0] : 'Rejected');
+  frameView();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -872,11 +875,12 @@ sliders.forEach((el, i) => {
   el.addEventListener('pointerup', () => el.blur()); // keep the keyboard for the game, not the slider
   el.addEventListener('wheel', (e) => { e.preventDefault(); setLight(i, sim.lights[i] - Math.sign(e.deltaY) * 0.05); }, { passive: false });
 });
-function setLamp(on) { sim.lamp = on; btnLight.classList.toggle('on', on); btnLight.firstChild.textContent = `💡 Lights: ${on ? 'on' : 'off'}`; setMix(); }
+function setLamp(on) { sim.lamp = on; btnLight.classList.toggle('on', on); btnLight.querySelector('.tx').textContent = `Lights: ${on ? 'on' : 'off'}`; setMix(); }
 function setPrune(on) {
-  sim.prune = on && game.state === 'grow'; btnPrune.classList.toggle('on', sim.prune); btnPrune.firstChild.textContent = `✂️ Prune: ${sim.prune ? 'on' : 'off'}`;
+  sim.prune = on && game.state === 'grow'; btnPrune.classList.toggle('on', sim.prune); btnPrune.querySelector('.tx').textContent = `Prune: ${sim.prune ? 'on' : 'off'}`;
   // while pruning, the left button belongs to the shears; orbit with the right button
   controls.mouseButtons = { LEFT: sim.prune ? null : THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  controls.touches = { ONE: sim.prune ? null : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE }; // on a phone: one finger cuts, two orbit
   renderer.domElement.style.cursor = sim.prune ? 'none' : 'grab';
 }
 btnLight.onclick = () => setLamp(!sim.lamp);
@@ -884,6 +888,12 @@ btnPrune.onclick = () => setPrune(!sim.prune);
 $('btn-present').onclick = () => finish('present');
 $('btn-reset').onclick = $('r-again').onclick = () => loadOrder(game.index);
 $('r-next').onclick = () => loadOrder(game.index + 1);
+// Phone only: the how-to-play text is a sheet behind the ? button (shown once on the first visit), and the commission card folds its details away.
+const closeHelp = () => { document.body.classList.remove('help-open'); try { localStorage.setItem('ld2-help-seen', '1'); } catch {} };
+$('btn-help').onclick = (e) => { e.stopPropagation(); document.body.classList.toggle('help-open'); };
+$('help-close').onclick = closeHelp;
+try { if (!localStorage.getItem('ld2-help-seen')) document.body.classList.add('help-open'); } catch {}
+$('hud').onclick = () => { if (!phone.matches) return; const open = $('hud').classList.toggle('open'); $('o-chev').textContent = open ? 'less ▴' : 'details ▾'; frameView(); };
 addEventListener('keydown', (e) => {
   if (e.repeat) { if (e.code === 'Space') e.preventDefault(); return; }
   if (e.code === 'Space') { e.preventDefault(); waterDown(); }
@@ -980,12 +990,26 @@ function drawHud(dt) {
 
 // ------------------------------------------------------------------------------------------------
 // Frame
-function resize() {
+function resizeCanvas() {
   const w = Math.max(innerWidth, 320), h = Math.max(innerHeight, 240), pr = Math.min(devicePixelRatio, 2);
   renderer.setPixelRatio(pr); renderer.setSize(w, h); composer.setPixelRatio(pr); composer.setSize(w, h);
-  camera.aspect = w / h; camera.updateProjectionMatrix();
+  camera.aspect = w / h;
   overlay.width = w * pr; overlay.height = h * pr; overlay.style.width = w + 'px'; overlay.style.height = h + 'px';
 }
+// Portrait screens are narrow, so widen the view until the pot and a spreading plant fit; and on a phone, centre the plant
+// in the gap between the readouts on top and the bench below instead of in the middle of the screen.
+function frameView() {
+  const w = Math.max(innerWidth, 320), h = Math.max(innerHeight, 240);
+  camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(15)) * Math.max(1, 0.8 * h / w)));
+  let shift = 0;
+  if (phone.matches) {
+    const low = $('result').hidden ? $('bar') : $('result');
+    shift = Math.round(($('topstack').getBoundingClientRect().bottom - (h - low.getBoundingClientRect().top)) / 2);
+  }
+  if (shift) camera.setViewOffset(w, h, 0, -shift, w, h); else camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+}
+function resize() { resizeCanvas(); frameView(); }
 addEventListener('resize', resize);
 
 const tmp = new THREE.Vector3(), lampCol = new THREE.Color();

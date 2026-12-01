@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Loop Demo 2 · the apprentice's bench</title>
 <style>
   :root { --glow: #ffd24a; --moon: #5aa8ff; --ember: #ff5a48; --sun: #ffd24a; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e161a; font: 13px/1.4 system-ui, sans-serif; color: #dde3e6; user-select: none; -webkit-user-select: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e161a; font: 13px/1.4 system-ui, sans-serif; color: #dde3e6; user-select: none; -webkit-user-select: none; touch-action: manipulation; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
   canvas { display: block; }
   [hidden] { display: none !important; }
   #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
@@ -69,7 +69,7 @@
   #bar .rowb { display: flex; gap: 8px; align-items: stretch; }
   #bar .rowb > button { flex: 1; touch-action: none; }
   .lt { display: flex; flex-direction: column; gap: 3px; width: 150px; padding: 6px 9px 4px; border-radius: 10px; background: #1b2226; border-left: 4px solid var(--c); }
-  .lt span { display: flex; justify-content: space-between; font-weight: 600; }
+  .lt > span { display: flex; justify-content: space-between; font-weight: 600; }
   .lt b { color: var(--c); }
   .lt input { width: 100%; margin: 0; accent-color: var(--c); cursor: pointer; }
   #mixbox { display: flex; align-items: center; gap: 10px; width: 236px; padding: 0 4px; }
@@ -81,6 +81,64 @@
   #btn-prune.on { background: #7a2f2a; border-color: #ff8a7a; }
   #btn-present { background: #2f4a5a; }
   #toast { position: fixed; left: 50%; top: 20%; transform: translateX(-50%); z-index: 6; font: 700 22px system-ui, sans-serif; color: #fff; text-shadow: 0 2px 10px #000; opacity: 0; transition: opacity .25s; pointer-events: none; }
+
+  /* pieces that only matter on a phone */
+  #topstack { display: contents; }
+  #btn-help, #o-chev, #help-close, .touch { display: none; }
+  #o-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+  /* phone, portrait: readouts in a compact stack on top, the bench across the bottom, the plant in between */
+  @media (max-width: 720px) {
+    .panel { padding: 8px 10px; border-radius: 10px; }
+    .xl, .kb, button small { display: none; }
+    .touch { display: block; }
+    .meter { margin: 3px 0 5px; }
+
+    #topstack { display: flex; flex-direction: column; gap: 6px; position: fixed; z-index: 5; pointer-events: none;
+      top: calc(8px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); }
+    #topstack .panel { position: static; transform: none; width: auto; pointer-events: auto; }
+    #top { font-size: 12px; gap: 3px 8px; }
+    #top .meter { height: 9px; }
+    #top span:nth-child(3n) { min-width: 0; }
+
+    #hud { font-size: 12px; cursor: pointer; }
+    #hud h2 { font-size: 15px; margin: 0 0 4px; }
+    #o-kicker { font-size: 10px; }
+    #o-chev { display: block; margin-left: auto; opacity: .6; font-size: 11px; white-space: nowrap; }
+    #btn-help { display: block; flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; font-size: 14px; margin: -2px -2px -2px 0; }
+    #hud hr { margin: 3px 0 5px; }
+    #stats { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    #stats .row span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #stats .meter { margin-bottom: 2px; }
+    #hud:not(.open) #o-text, #hud:not(.open) #more { display: none; }
+    #more { margin-top: 6px; }
+    #more > :last-child { margin-bottom: 0; }
+
+    #help { display: none; left: 12px; right: 12px; top: 50%; transform: translateY(-50%); max-width: none; max-height: 82dvh; overflow: auto;
+      z-index: 8; background: rgba(16, 20, 22, .94); padding: 14px 16px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); touch-action: pan-y; }
+    body.help-open #help { display: block; }
+    #help-close { display: block; width: 100%; margin-top: 10px; background: #2f5a3a; border-color: #8fe0a0; }
+
+    #result { left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); top: auto; bottom: calc(8px + env(safe-area-inset-bottom));
+      width: auto; z-index: 7; background: rgba(16, 20, 22, .94); padding: 12px 14px; }
+    #r-stars { font-size: 28px; }
+
+    #bar { left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); transform: none; gap: 8px; padding: 8px; }
+    #bar .rowb { gap: 6px; }
+    #bar .rowb:first-child { flex-wrap: wrap; }
+    #mixbox { order: -1; flex: none; width: 100%; box-sizing: border-box; gap: 8px; }
+    #mixbox > div { min-width: 0; }
+    #t-mix, #t-power { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #t-mix { font-size: 12px; } #t-power { font-size: 11px; }
+    #swatch { width: 24px; height: 24px; }
+    .lt { flex: 1; width: auto; min-width: 0; padding: 6px 7px 4px; font-size: 12px; border-left-width: 3px; }
+    .lt > span { white-space: nowrap; }
+    .lt input { height: 26px; }
+    #bar .rowb > button { min-width: 0; padding: 6px 2px 7px; font-size: 11.5px; line-height: 1.25; }
+    #bar .rowb > #btn-water { flex: 1.5; }
+    #bar .ic { display: block; font-size: 19px; }
+    #toast { top: 46%; width: max-content; max-width: 88vw; text-align: center; font-size: 18px; }
+  }
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -98,7 +156,9 @@
   <p>Mix them and you get something in between. Change the mix as it grows: what has grown stays, new growth follows the new light.</p>
   <p><b>Light essence</b> is your budget. It burns whenever the lights are on, growing or not. When it is gone the plant is judged.</p>
   <p><b>Heat</b> builds when total power goes past 100% (faster growth, poor value) or when you light a dry pot. At full heat leaves scorch, and scorched leaves cost points. Shears can cut them off.</p>
-  <p><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> light full/off (<kbd>Shift</kbd> half) · <kbd>Space</kbd> water · <kbd>L</kbd> lights off/on · <kbd>P</kbd> prune · <kbd>Enter</kbd> present · <kbd>R</kbd> restart<br>Drag to orbit: the light shines from where you look. Wheel to zoom.</p>
+  <p class="kb"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> light full/off (<kbd>Shift</kbd> half) · <kbd>Space</kbd> water · <kbd>L</kbd> lights off/on · <kbd>P</kbd> prune · <kbd>Enter</kbd> present · <kbd>R</kbd> restart<br>Drag to orbit: the light shines from where you look. Wheel to zoom.</p>
+  <p class="touch">Drag the three sliders to mix the light. Hold <b>Water</b> to pour. Drag the plant to orbit: the light shines from where you look. Pinch to zoom. With <b>Prune</b> on, tap a branch to cut it and use two fingers to orbit.</p>
+  <button id="help-close">Got it</button>
 </div>
 
 <div id="result" class="panel" hidden>
@@ -113,40 +173,50 @@
   </div>
 </div>
 
+<div id="topstack">
 <div id="top" class="panel">
-  <span>✨ Light essence</span><div class="meter" id="m-mana"><i></i></div><span id="t-mana">100%</span>
+  <span>✨ <span class="xl">Light </span>Essence</span><div class="meter" id="m-mana"><i></i></div><span id="t-mana">100%</span>
   <span>♨️ Heat</span><div class="meter" id="m-heat"><i></i></div><span id="t-heat">cool</span>
 </div>
 
 <div id="hud" class="panel">
-  <div id="o-kicker"></div>
+  <div id="o-head"><div id="o-kicker"></div><span id="o-chev">details ▾</span><button id="btn-help" aria-label="How to play">?</button></div>
   <h2 id="o-title"></h2>
   <p id="o-text"></p>
   <div id="o-goals"></div>
   <hr>
-  <div class="row"><span class="lab">Growth</span><span id="t-growth">0%</span></div>
-  <div class="meter" id="m-growth"><i></i></div>
-  <div class="row"><span class="lab">Water in pot</span><span id="t-water">0%</span></div>
-  <div class="meter" id="m-water"><i></i></div>
-  <div class="row"><span class="lab">Made of</span><span class="lab">moon · ember · sun</span></div>
-  <div id="essence"><i style="background:var(--moon)"></i><i style="background:var(--ember)"></i><i style="background:var(--sun)"></i></div>
-  <div class="row"><span class="lab">Size</span><span id="t-size"></span></div>
-  <div class="row"><span id="t-count"></span></div>
+  <div id="stats">
+    <div>
+      <div class="row"><span class="lab">Growth</span><span id="t-growth">0%</span></div>
+      <div class="meter" id="m-growth"><i></i></div>
+    </div>
+    <div>
+      <div class="row"><span class="lab">Water<span class="xl"> in pot</span></span><span id="t-water">0%</span></div>
+      <div class="meter" id="m-water"><i></i></div>
+    </div>
+  </div>
+  <div id="more">
+    <div class="row"><span class="lab">Made of</span><span class="lab">moon · ember · sun</span></div>
+    <div id="essence"><i style="background:var(--moon)"></i><i style="background:var(--ember)"></i><i style="background:var(--sun)"></i></div>
+    <div class="row"><span class="lab">Size</span><span id="t-size"></span></div>
+    <div class="row"><span id="t-count"></span></div>
+  </div>
+</div>
 </div>
 
 <div id="bar" class="panel">
   <div class="rowb">
-    <label class="lt" style="--c:var(--moon)"><span>🌙 Moonlight<b id="v0">0%</b></span><input type="range" id="s0" min="0" max="100" step="5" value="0"></label>
-    <label class="lt" style="--c:var(--ember)"><span>🔥 Emberlight<b id="v1">0%</b></span><input type="range" id="s1" min="0" max="100" step="5" value="0"></label>
-    <label class="lt" style="--c:var(--sun)"><span>☀️ Sunlight<b id="v2">0%</b></span><input type="range" id="s2" min="0" max="100" step="5" value="0"></label>
+    <label class="lt" style="--c:var(--moon)"><span><span>🌙 Moon<span class="xl">light</span></span><b id="v0">0%</b></span><input type="range" id="s0" min="0" max="100" step="5" value="0"></label>
+    <label class="lt" style="--c:var(--ember)"><span><span>🔥 Ember<span class="xl">light</span></span><b id="v1">0%</b></span><input type="range" id="s1" min="0" max="100" step="5" value="0"></label>
+    <label class="lt" style="--c:var(--sun)"><span><span>☀️ Sun<span class="xl">light</span></span><b id="v2">0%</b></span><input type="range" id="s2" min="0" max="100" step="5" value="0"></label>
     <div id="mixbox"><i id="swatch"></i><div><span id="t-mix"></span><small id="t-power"></small></div></div>
   </div>
   <div class="rowb">
-    <button id="btn-water">💧 Water<small>tap or hold · Space</small></button>
-    <button id="btn-light">💡 Lights: on<small>L</small></button>
-    <button id="btn-prune">✂️ Prune: off<small>P</small></button>
-    <button id="btn-present">🎁 Present<small>Enter</small></button>
-    <button id="btn-reset">↺ Restart<small>R</small></button>
+    <button id="btn-water"><span class="ic">💧</span> <span class="tx">Water</span><small>tap or hold · Space</small></button>
+    <button id="btn-light"><span class="ic">💡</span> <span class="tx">Lights: on</span><small>L</small></button>
+    <button id="btn-prune"><span class="ic">✂️</span> <span class="tx">Prune: off</span><small>P</small></button>
+    <button id="btn-present"><span class="ic">🎁</span> <span class="tx">Present</span><small>Enter</small></button>
+    <button id="btn-reset"><span class="ic">↺</span> <span class="tx">Restart</span><small>R</small></button>
   </div>
 </div>
 
