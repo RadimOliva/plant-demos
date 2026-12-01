@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flora</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font: 13px/1.4 system-ui, sans-serif; }
+  canvas { display: block; }
+  #info { position: fixed; left: 12px; bottom: 10px; color: #fff; opacity: .7; pointer-events: none; text-shadow: 0 0 4px #000; }
+  #nav { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap; padding: 6px 8px; border-radius: 10px; background: rgba(22,24,26,.82); z-index: 5; }
+  button { background: #2a2d30; color: #ddd; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; font: inherit; }
+  #nav button { padding: 8px 10px; }
+  button:hover { background: #3a3e42; }
+  #sheet { position: fixed; inset: 0; display: none; flex-direction: column; background: #101214; color: #ddd; z-index: 2000; }
+  #sheet header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #2a2d30; }
+  #sheet-stat { flex: 1 1 100%; }
+  #sheet header button { padding: 6px 10px; }
+  #sheet-grid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 6px; padding: 8px; }
+  .cell { position: relative; min-width: 0; border-radius: 6px; overflow: hidden; background: #000; }
+  .cell canvas { width: 100%; height: auto; cursor: pointer; }
+  .cell span { position: absolute; left: 6px; right: 6px; bottom: 4px; color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 4px #000; pointer-events: none; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="info"></div>
+<div id="nav">
+  <button id="prev" title="Previous seed (Left arrow)">&#8592;</button>
+  <button id="random" title="A new random flower (R)">Randomize</button>
+  <button id="bloom" title="Grow from bulb to bloom (Space)">Bloom</button>
+  <button id="open-sheet" title="24 flowers at once (S)">Sheet of 24</button>
+  <button id="next" title="Next seed (Right arrow)">&#8594;</button>
+</div>
+<div id="sheet">
+  <header>
+    <div id="sheet-stat"></div>
+    <button id="sheet-random">Randomize all 24</button>
+    <button id="sheet-prev">Previous 24</button>
+    <button id="sheet-next">Next 24</button>
+    <button id="sheet-view">Flower / whole plant</button>
+    <button id="sheet-close">Close</button>
+  </header>
+  <div id="sheet-grid"></div>
+</div>
+<script type="module">
+  import { start } from './stage.js';
+  start();
+</script>
+</body>
+</html>
