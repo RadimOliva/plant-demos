@@ -51,7 +51,10 @@ There needs to be a purpose for the craft, besides exploration and play. This co
 No result should be guaranteed and happy or unhappy accidents should be built-in. 
 
 **Emergence and 3D rendering**
-Ideally, no pre-existing assets. Everything renders and draws from code. Need to figure out a system that can build near-infinite variations and uniqueness from predefined rules. Need to tune it so that HW requirements are never a bottleneck. 
+Ideally, no pre-existing assets. Everything renders and draws from code. Need to figure out a system that can build near-infinite variations and uniqueness from predefined rules. Need to tune it so that HW requirements are never a bottleneck. Can true emergence produce a beatifully looking flowers and plants?
+
+**Evolution**
+How does it work? In case of real-time feature modification, does it carry over to the propagation and seeds?
 
 **UI/UX**
 Game should be snappy and reactive on most devices.
@@ -61,7 +64,7 @@ Bottom tab with main sections.
 
 **Core game loops**
 a) plant seed(s) > plant(s) growing + player care > adult "finished" plant(s) + decision to keep/sell/cross-breed/use for something else/propagate/discard
-b) 
+b)...
 
 **Graphics**
 Find a balance between beautiful and easy to render on older devices. Because we operate in a light, fantasy video game, we can afford to compromise on realism. Blocky, pixelated or janky graphics might be a good tradeoff for fast responses and snappy feel. As long as the variance and perceived beauty can come across somewhat seriously. The beauty and uniqueness is more important, because of the shareability component. Whatever the visual ends up being must get attention and cannot be average looking.
@@ -77,7 +80,7 @@ c) Something in between.
 
  
 
-## Specific features and ideas
+## Specific features and ideas pile
 
 **Light hues**
 Specific light hues are available to feed the plant with affecting growth, features, colour and so on. Could be controled via environment or specific in-game device/spell.
@@ -89,25 +92,17 @@ Mixing the soil from various meterials and additives can have an effect or incre
 Done either at the end of growth or anytime during. Purpose can be to achieve a specific look (an assignment or player preference) or to reach a specific outcome (a flower petal will be bigger if I prune lower leaves).
 
 **On-demand growing**
+Growth happens passively on its own, but it's very slow. Players have a shop with their collection - they can bring out any plant in on the "workbench". The workbench is the place where the on-demand growth happens, players shine a light on the plant and it grows rapidly. The light could be a scarce resource. 
 
+**Mushrooms**
+Introduce mushrooms into the mix. Either at release or added later on.
 
-Example #1:
-	You hand-craft a plant from common seed. 
-	You start with the same base and then use controls to grow and evolve a plant.  
-	Control various elements like light (and different colors of it), water, nutrients + others, possibly magical properties.  
-	As the plant grows you dynamically react to what's happening, trying to adapt to plant to your liking or to a set goal/assignment. 
-	You have to switch between different controls at certain times in order to achieve a desired outcome. 
-	Some controls would be more manual and some more automatic with adjustment sliders. 
-	Certain aspects of the plant would be affected by one or more controls and to a degree by randomness. 
-	Length of a single full grow length is unclear, possibly has a light ceiling to where growth is slowed dramatically. 
-	Fun promise of this loop is built around faster-paced controls, real-time and dynamic growth with degree of unpredictability. Think pot turning but for growing plants (and without the turning), where amateur clumsiness can lead to happy accident or a disaster, which would be part of the sell. 
-	One important thing, though, is that player should be able to slow down or pause mid-run. It should not be timed, unless we introduce specific mode later. 
-	Controls need to be tuned well to be sensitive enough to require care and deliberate placement/timing without feeling trivial.
+## Specific Overaching Angles and combinations of features and stories
 
-Log #2:
-	
-
-
+**A) Critter underworld**
+Game story is carried by player avatar, a creature from a race of critters that live underground, where light and nutrition is scarce. These critters love plants and flowers very much. Specialized artisans master their craft of growing plants for various uses. Player is a novice grower who aspires to be one of them.
+Designed around the **On-demand growing** feature. Player has a little shop where they grow flowers. Light is a resource, perhaphs emitted from stones. This allows to have a backlog of plants that grow in between play-sessions as well as on-demand session where the stones are used to grow plant(s) quickly.
+Because the story takes place underground, on of the features could be that the plants naturally glow, giving rise to a nice effect, and more glow automatically being more desired. Specific colours of plants could be rarer than others.
 
 ## Nice-to-have features
 
