@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Loop Demo 4</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e161a; font: 13px/1.4 system-ui, sans-serif; color: #dde3e6; user-select: none; -webkit-user-select: none; touch-action: manipulation; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; }
+  [hidden] { display: none !important; }
+  #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
+  button { font: 600 14px system-ui, sans-serif; color: #e6ecee; cursor: pointer; }
+
+  /* maturity bar, top middle */
+  #hud { position: fixed; z-index: 5; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(360px, calc(100vw - 132px)); box-sizing: border-box;
+    display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: rgba(16, 20, 22, .8); border-radius: 14px; backdrop-filter: blur(6px); }
+  #mat { flex: 1; height: 10px; border-radius: 5px; background: #2a3136; overflow: hidden; }
+  #mat-fill { display: block; height: 100%; width: 0; background: #e6ecee; border-radius: 5px; }
+  #mat-pct { min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* small corner buttons: settings (left), restart (right) */
+  .corner { position: fixed; z-index: 6; top: calc(10px + env(safe-area-inset-top)); width: 38px; height: 38px; padding: 0; border: 0; border-radius: 10px; background: rgba(16, 20, 22, .8); font-size: 18px; backdrop-filter: blur(6px); }
+  .corner:hover { background: rgba(40, 48, 52, .9); }
+  #btn-settings { left: calc(10px + env(safe-area-inset-left)); }
+  #btn-reset { right: calc(10px + env(safe-area-inset-right)); }
+
+  /* round, see-through controls along the bottom */
+  .round { width: 84px; height: 84px; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .55); background: rgba(255, 255, 255, .06); font-size: 30px; line-height: 1; backdrop-filter: blur(3px); touch-action: none; }
+  #btn-prune { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); width: 72px; height: 72px; font-size: 26px; }
+  #btn-prune.on { background: rgba(255, 90, 72, .3); border-color: #ff8a7a; }
+
+  /* the light: hold the button, slide it up the track for more intensity. --i is the slider position, 0..1 */
+  #track { --i: 0; position: fixed; z-index: 5; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); width: 84px; height: min(46vh, 320px); touch-action: none; }
+  #track::before, #track::after { content: ''; position: absolute; left: 50%; width: 4px; margin-left: -2px; bottom: 42px; border-radius: 2px; }
+  #track::before { top: 42px; background: rgba(255, 255, 255, .18); }
+  #track::after { height: calc(var(--i) * (100% - 84px)); background: rgba(255, 255, 255, .6); }
+  #btn-light { position: absolute; z-index: 1; left: 0; bottom: calc(var(--i) * (100% - 84px)); filter: grayscale(1); }
+  #btn-light.on { border-color: #fff; background: rgba(255, 255, 255, calc(.14 + .3 * var(--i))); box-shadow: 0 0 calc(10px + 30px * var(--i)) rgba(255, 255, 255, calc(.3 + .5 * var(--i))); }
+  #btn-light.spent { opacity: .35; }
+
+  /* settings menu */
+  #settings { position: fixed; z-index: 7; left: calc(10px + env(safe-area-inset-left)); top: calc(56px + env(safe-area-inset-top)); width: min(320px, calc(100vw - 20px)); max-height: calc(100vh - 76px - env(safe-area-inset-top)); box-sizing: border-box;
+    display: flex; flex-direction: column; background: rgba(16, 20, 22, .93); border-radius: 14px; backdrop-filter: blur(6px); }
+  #set-rows { overflow-y: auto; padding: 4px 14px 10px; touch-action: pan-y; }
+  #settings h3 { margin: 12px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; opacity: .6; }
+  #settings h4 { margin: 8px 0 0; font-size: 13px; }
+  #settings label { display: grid; grid-template-columns: 96px 1fr 44px; align-items: center; gap: 8px; min-height: 28px; }
+  #settings label b { text-align: right; font-variant-numeric: tabular-nums; }
+  #settings input, #settings select { width: 100%; margin: 0; box-sizing: border-box; }
+  #settings input[type=checkbox] { width: 18px; height: 18px; }
+  #settings select { padding: 3px; border: 0; border-radius: 6px; background: #2a3136; color: inherit; font: inherit; }
+  #settings label:has(select), #settings label:has([type=color]) { grid-template-columns: 96px 1fr; }
+  #sheet { position: fixed; inset: 0; z-index: 9; overflow: auto; background: rgba(8, 12, 14, .94); text-align: center; cursor: zoom-out; }
+  #sheet canvas { max-width: 100%; height: auto; margin: 8px auto; }
+  #set-test { display: flex; align-items: center; gap: 8px; padding: 8px 10px 0; border-top: 1px solid rgba(255, 255, 255, .1); font-variant-numeric: tabular-nums; }
+  #set-test button { padding: 7px 10px; border: 0; border-radius: 9px; background: #2a3136; font-size: 13px; white-space: nowrap; }
+  #set-foot { display: flex; gap: 6px; padding: 10px; }
+  #set-foot button { flex: 1; padding: 9px 4px; border: 0; border-radius: 9px; background: #2a3136; font-size: 13px; }
+  #set-foot button:hover { background: #343d43; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="overlay"></canvas>
+
+<div id="hud"><span>Maturity</span><div id="mat"><i id="mat-fill"></i></div><b id="mat-pct">0%</b></div>
+<button id="btn-settings" class="corner" aria-label="Settings">⚙</button>
+<button id="btn-reset" class="corner" aria-label="New plant">↺</button>
+
+<div id="settings" hidden>
+  <div id="set-rows"></div>
+  <div id="set-test"><button id="set-replay">Replay test</button><button id="set-sheet">Contact sheet</button><span id="set-note"></span></div>
+  <div id="set-foot">
+    <button id="set-defaults">Reset to defaults</button>
+    <button id="set-new">New plant</button>
+    <button id="set-close">Close</button>
+  </div>
+</div>
+
+<div id="sheet" hidden><canvas id="sheet-canvas"></canvas></div>
+
+<!-- bottom left is left empty on purpose -->
+<button id="btn-prune" class="round" aria-label="Prune">✂️</button>
+<div id="track"><button id="btn-light" class="round" aria-label="Light: hold, and slide up for more">💡</button></div>
+
+<script type="module" src="./game.js"></script>
+</body>
+</html>

@@ -479,3 +479,33 @@ export function build(seed, locks = {}) {
   };
   return group;
 }
+
+// ---------------------------------------------------------------------------------------------
+// For other demos: this generator's flowers without its bulb and stem. Picks form, palette and pattern from the seed
+// exactly as build() does, and returns what is needed to place single flowers on a plant of your own:
+//   series   one entry per ribbon batch a flower needs: { mat, res, n } (make one Batch-like target for each)
+//   add()    puts one flower into those targets. A target only needs add(matrix, shape, pose, form, time, A, B, C).
+// inflo ('solitary' | 'spike' | 'umbel' | 'cluster') sets how detailed one flower is: the more flowers share a stem,
+// the fewer ribbons each gets.
+export function flowerKit(seed, locks = {}) {
+  const rs = mulberry32(seed * 2654435761 + 101), rp = mulberry32(seed * 40503 + 7), rq = mulberry32(seed * 9973 + 31), rq2 = mulberry32(seed * 6151 + 77);
+  const rf = mulberry32(seed * 7919 + 13), S = tools(rs);
+  const inflo = INFLOS.includes(locks.inflo) ? locks.inflo : S.weighted({ solitary: .46, spike: .26, umbel: .12, cluster: .16 });
+  const formPick = S.weighted(FORM_WEIGHTS[inflo]), schemePick = S.weighted({ mono: 1.2, analog: 1.6, fire: .7, jewel: 1.1, white: .9, pastel: .9, bicolor: 1, rainbow: .8 });
+  const form = FORMS.includes(locks.form) ? locks.form : formPick, scheme = SCHEMES.includes(locks.scheme) ? locks.scheme : schemePick;
+  const pal = makePalette(rp, scheme), P = makePattern(rq, pal);
+  const cx = { solitary: 1, cluster: .6, spike: .25, umbel: .25 }[inflo];
+  const def = FORMDEF[form](rf, pal, cx, P, rq2);
+  const res = (s) => (cx >= 1 ? s.res : [Math.max(s.fil ? 5 : 8, Math.round(s.res[0] * (cx < .5 ? .5 : .75))), Math.max(s.fil ? 5 : 4, Math.round(s.res[1] * (cx < .5 ? .6 : .8)))]);
+  return {
+    inflo, form, scheme, palette: pal,
+    series: def.series.map((s) => ({ mat: s.mat, res: res(s), n: s.n })),
+    ribbons: def.series.reduce((a, s) => a + s.n, 0),
+    // pos, axis, up: THREE.Vector3. radius: flower radius in scene units. timing: { start, dur, max } on the shared uAge clock.
+    // r: a random stream for this flower's small irregularities.
+    add(targets, pos, axis, up, radius, spin, timing, r) {
+      const F = frame(pos, axis, up, radius / def.rad, def.bilateral ? 0 : spin);
+      def.series.forEach((s, i) => emit(targets[i], s, F, timing, r, null));
+    },
+  };
+}
