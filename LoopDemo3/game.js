@@ -34,7 +34,7 @@ const T = {
   lampGap: 1.9,       // it rises to stay at least this far above the top of the plant
   lampBright: 1.3,    // how bright the lit plant looks at full intensity
   // growth
-  speed: 0.045,       // shoot length per second of light at middle intensity, SHARED between all growing tips
+  speed: 0.45,        // shoot length per second of light at middle intensity, SHARED between all growing tips
   internode: 0.18,    // stem segment length (distance between leaf pairs) at middle intensity
   spread: 0.7,        // angle between a new branch and the stem it forks from (radians)
   lift: 0.03,         // how strongly branches curve back up toward the light
@@ -592,7 +592,7 @@ renderer.domElement.addEventListener('pointerleave', () => { mouse.over = false;
 const SETTINGS = [
   ['Light and pace'],
   ['budget', 'Light per plant (s)', 20, 1800, 5],
-  ['speed', 'Growth speed (shared by all tips)', 0.01, 0.2, 0.005],
+  ['speed', 'Growth speed (shared by all tips)', 0.01, 2, 0.01],
   ['smooth', 'Slider averaging (s)', 0, 1, 0.05],
   ['What intensity does'],
   ['segLen', 'Stem segment length ×', 0.2, 3, 0.05],
@@ -612,7 +612,7 @@ const SETTINGS = [
   ['Pruning'],
   ['tremor', 'Shears wobble (px)', 0, 10, 0.5],
 ];
-const DEFAULTS = JSON.parse(JSON.stringify(T)), STORE = 'loopdemo3.tuning.v3';
+const DEFAULTS = JSON.parse(JSON.stringify(T)), STORE = 'loopdemo3.tuning.v4';
 try {
   const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
   for (const [k] of SETTINGS) if (k in T && k in saved && Array.isArray(saved[k]) === Array.isArray(T[k])) T[k] = saved[k];
