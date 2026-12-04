@@ -80,8 +80,8 @@ function preset(over) {
   return merge(clone(BASE), over);
 }
 export const PRESETS = {
-  // 1. opposite leaf pairs, each pair a quarter turn from the last; branches only where it is cut
-  default: preset({}),
+  // 1. opposite leaf pairs, each pair a quarter turn from the last; a pair of side shoots from every node four units behind the tip
+  default: preset({ budWakeRule: { type: 'distanceFromTip', n: 4 }, maxBranchOrder: 3, orderLengthRatio: 0.8 }),
   // 2. long segments that droop over the pot and trail, round leaves, a side vine from every node
   vine: preset({ name: 'Trailing vine', leavesPerNode: 1, divergenceAngle: 180, segmentLength: 0.26, tipRadius: 0.004, branchAngle: 55,
     tropism: { x: 0.3, y: -1, z: 0.1, strength: 0.55 }, budWakeRule: { type: 'distanceFromTip', n: 6 }, maxBranchOrder: 1,

@@ -4,6 +4,7 @@
 import { Plant, PRESETS, mulberry32 } from './plant.js';
 import { Skeleton } from './skeleton.js';
 
+const UNBRANCHED = { ...PRESETS.default, budWakeRule: { type: 'pruneOnly', n: 3 } };
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`); if (!ok) failed++; };
 
@@ -58,9 +59,9 @@ for (const [key, params] of Object.entries(PRESETS)) {
   for (let i = 0; i < 600; i++) p.tick(1 / 60, 0.6);
   check(`${key}: grown units keep their shape`, [...before].every(([id, s]) => !p.units.has(id) || shape(p.units.get(id)) === s));
 
-  if (key !== 'default') continue; // the next three count units on a single unbranched stem
+  if (key !== 'default') continue; // the next three count units on a single unbranched stem, so buds wake only where it is cut
   // prune: removes everything above, wakes the buds at the node below
-  const q = new Plant(params, 5);
+  const q = new Plant(UNBRANCHED, 5);
   for (let i = 0; i < 480; i++) q.tick(1 / 60, 0.5);
   const n0 = q.units.size, target = [...q.units.values()][5], node = q.units.get(target.parent);
   const gone = q.prune(target.id);
@@ -71,7 +72,7 @@ for (const [key, params] of Object.entries(PRESETS)) {
 
 // growth rate is fixed and shared: the same seconds of light give the same number of units at any intensity and tip count
 {
-  const count = (I, cuts) => { const p = new Plant(PRESETS.default, 1); for (let i = 0; i < 1200; i++) { p.tick(1 / 60, I); if (cuts && i === 300) p.prune(3); } return p; };
+  const count = (I, cuts) => { const p = new Plant(UNBRANCHED, 1); for (let i = 0; i < 1200; i++) { p.tick(1 / 60, I); if (cuts && i === 300) p.prune(3); } return p; };
   const lo = count(0, false), hi = count(1, false), cut = count(0.5, true);
   check('fixed units per second at any intensity', lo.units.size === hi.units.size, `${lo.units.size} vs ${hi.units.size} units in 20 s`);
   const grownAfterCut = cut.nextUnit - 1, grownUncut = lo.nextUnit - 1;

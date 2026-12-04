@@ -516,8 +516,8 @@ function loadPreset(name) {
 // light, with a scripted cut or two for the species that only branch where cut; a stage is that plant's input log
 // replayed up to that moment. Stages are counted in units made, because the species grow at very different rates.
 const SHEET = { w: 230, h: 310,
-  stages: { default: [14, 45, 110], vine: [14, 45, 120], rosette: [8, 20, 45], tree: [40, 150, 450], cactus: [10, 25, 60], bulb: [8, 11, 99] }, // 99: until it has finished flowering
-  cuts: { default: [[8, 0, 5], [40, 1, 5]], cactus: [[30, 0, 14]] } }; // [after this many units, branch order, unit index along the axis]
+  stages: { default: [14, 70, 260], vine: [14, 45, 120], rosette: [8, 20, 45], tree: [40, 150, 450], cactus: [10, 25, 60], bulb: [8, 11, 99] }, // 99: until it has finished flowering
+  cuts: { cactus: [[30, 0, 14]] } }; // [after this many units, branch order, unit index along the axis]
 function contactSheet() {
   const names = Object.keys(PRESETS), { w, h } = SHEET, c = $('sheet-canvas'), x2 = c.getContext('2d');
   c.width = names.length * w; c.height = 3 * h;
