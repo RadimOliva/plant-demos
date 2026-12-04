@@ -1,5 +1,7 @@
 // Loop Demo 3: one plant, one plain light. Hold the light button to grow; slide it up for more intensity.
-// Intensity only changes HOW the plant grows (leggy at the bottom, bushy at the top). What has grown stays as it is.
+// The plant is fully regular: a straight stem with pairs of opposite leaves, no chance anywhere. It only branches where
+// it is cut: a cut lands on the leaf pair below it, and the two buds there grow into two mirrored branches.
+// All growing tips share one growth rate, so more branches means each one grows slower.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -20,13 +22,9 @@ const T = {
   smooth: 0.25,       // the slider is averaged over about this long before growth sees it (s), so thumb jitter does not show
   // what intensity does, as [low, middle, high]; anything in between is a straight blend
   segLen: [1.8, 1, 0.6],     // stem segment length (x)
-  rate: [1.8, 1, 0.6],       // how fast tips extend (x)
-  branch: [0.05, 0.2, 0.45], // chance of a side shoot per node
+  rate: [1.8, 1, 0.6],       // how fast the plant extends (x)
   leafSize: [0.6, 1, 1.5],   // leaf size (x)
-  leafP: [0.6, 1, 1],        // chance that a node carries a leaf at all
   thick: [0.7, 1, 1.4],      // stem thickness (x)
-  flop: [1.8, 1, 0.5],       // how much stems wander (x)
-  bloom: [0, 0.5, 1],        // how readily it blooms (x bloomP and crownP)
   // fast feedback, before any structure has grown
   feel: 0.06,         // how quickly leaves and tips answer the light (s)
   tilt: 0.5,          // how far leaves lift toward the lamp at full intensity
@@ -36,20 +34,15 @@ const T = {
   lampGap: 1.9,       // it rises to stay at least this far above the top of the plant
   lampBright: 1.3,    // how bright the lit plant looks at full intensity
   // growth
-  speed: 0.045,       // shoot length per second of light at middle intensity
-  internode: 0.1,     // stem segment length at middle intensity
-  apical: 0.1,        // a side bud wakes once the tip has grown this far past it
-  branchFall: 0.7,    // side shoot chance is multiplied by this for each branch order (limbs branch less than the trunk)
+  speed: 0.045,       // shoot length per second of light at middle intensity, SHARED between all growing tips
+  internode: 0.18,    // stem segment length (distance between leaf pairs) at middle intensity
+  spread: 0.7,        // angle between a new branch and the stem it forks from (radians)
+  lift: 0.03,         // how strongly branches curve back up toward the light
   leafRate: 0.5,      // how fast a leaf opens
-  bloomP: 0.12,       // chance of a bloom at a new node at full intensity
-  crownP: 0.6,        // chance that a finished branch ends in a large bloom at full intensity
-  bloomRate: 0.14,    // how fast a bloom opens
   step: 0.035,        // stem polyline step
-  trunkLen: 1.9,      // sets how long side branches get; the trunk itself grows for as long as there is light
   rTip: 0.005, rK: 0.0095,
   maxBranches: 260,
   // pruning
-  regrowAgain: 0.05,  // chance of new shoots when regrowth from an earlier cut is cut again (a first cut always regrows)
   bite: 13,           // shears radius (screen px)
   cutThrough: true,   // true: cut every branch under the shears, even hidden ones
   tremor: 3,          // resting hand wobble (px)
@@ -169,11 +162,8 @@ const soilMat = new THREE.MeshStandardMaterial({ color: '#3a2c22', roughness: 1 
 
 // ------------------------------------------------------------------------------------------------
 // The plant: the yellow "Sunbloom" from Loop Demo 2, on its own. No blending with other strains.
-//   HAB    how shoots grow: lenMul = branch length by order (trunk, limb, twig, twiglet), up = pull upward by order,
-//          angle = how far side shoots lean out
-const HAB = { wander: 0.09, up: [0.06, 0.02, 0.02, 0.01], angle: [0.8, 0.4], lenMul: [0.75, 0.9, 0.9, 0.9], leafSize: 0.25 };
-const WOOD = new THREE.Color('#6b5330'), SHOOT = new THREE.Color('#b4c658'), PETAL = new THREE.Color('#ffd24a');
-const PETAL_CORE = PETAL.clone().lerp(new THREE.Color(1, 1, 1), 0.4).multiplyScalar(2.6);
+const LEAF_SIZE = 0.2;
+const WOOD = new THREE.Color('#6b5330'), SHOOT = new THREE.Color('#b4c658');
 const LEAF = {
   mat: organMaterial({ base: '#3f6a1a', tip: '#b9d048', gradPow: 0.8, back: '#a09a48', backAmt: 0.35, edge: '#2c4a14', edgeAmt: 0.4, edgeW: 0.1,
     veinCol: '#fff4b0', vein: 0.5, veinN: 8, veinAng: 0.6, veinNet: 0.25, netScale: [20, 9], centre: 0.22, centreCol: '#e8e070',
@@ -247,7 +237,7 @@ class PlantMesh {
         tB.crossVectors(tT, tN);
         const r = i === n - 1 && !b.dead ? 0.0035 : b.r[i], p = b.pts[i];
         const cu = 1 - sstep(r, 0.007, 0.026); // thin = fresh shoot, thick = wood
-        const hot = b.dead || b.done ? 0 : glow * clamp(1 - (b.len - b.s[i]) / 0.14, 0, 1); // growing tips brighten with the light
+        const hot = b.dead ? 0 : glow * clamp(1 - (b.len - b.s[i]) / 0.14, 0, 1); // growing tips brighten with the light
         const cr = WOOD.r + (SHOOT.r - WOOD.r) * cu + hot * 1.6, cg = WOOD.g + (SHOOT.g - WOOD.g) * cu + hot * 1.4, cb = WOOD.b + (SHOOT.b - WOOD.b) * cu + hot * 0.5;
         for (let j = 0; j <= RAD; j++) {
           const dx = tN.x * COS[j] + tB.x * SIN[j], dy = tN.y * COS[j] + tB.y * SIN[j], dz = tN.z * COS[j] + tB.z * SIN[j];
@@ -276,11 +266,12 @@ class PlantMesh {
           if (sc >= 0.004) {
             let m = this.lm.get(lf.bk);
             if (!m) { m = this.inst(lf.bk.geo, lf.bk.mat, this.maxLeaves); this.lm.set(lf.bk, m); }
-            _p.copy(nd.pos).addScaledVector(nd.side, nd.r * 0.7);
-            _d.copy(nd.side).multiplyScalar(0.85).addScaledVector(nd.dir, 0.5); _d.y += 0.1 - 0.6 * lf.burn + tilt; // leaves lift toward the lamp while it is on
-            _u.copy(UP).addScaledVector(_c.crossVectors(_d, UP), lf.roll);
             _col.copy(YOUNG).lerp(WHITE, e).multiplyScalar(lf.tint).multiply(lf.col).lerp(BURNT, lf.burn * 0.92);
-            this.put(m, organMatrix(_p, _d, _u, sc, _m), _col, lf.seed); li++;
+            for (let sg = 1; sg >= -1; sg -= 2) { // a node carries two leaves, opposite each other
+              _p.copy(nd.pos).addScaledVector(nd.side, sg * nd.r * 0.7);
+              _d.copy(nd.side).multiplyScalar(0.85 * sg).addScaledVector(nd.dir, 0.5); _d.y += 0.1 - 0.6 * lf.burn + tilt; // leaves lift toward the lamp while it is on
+              this.put(m, organMatrix(_p, _d, UP, sc, _m), _col, lf.seed); li++;
+            }
           }
         }
         if (fl && fl.g > 0.03) {
@@ -324,10 +315,10 @@ plantMesh.live = true;
 scene.add(plantMesh.group);
 
 // ------------------------------------------------------------------------------------------------
-// Plant simulation. A branch is a polyline that only ever gets longer at its tip. Nodes along it carry
-// a leaf, maybe a bloom, and a dormant bud. Buds wake once the tip has moved on (or the tip is cut off).
-// Nothing happens while the light is off: no growth and no decay.
-const sim = { seed: 1, rnd: Math.random, branches: [], root: null, time: 0, dirty: true, prune: false,
+// Plant simulation. A branch is a polyline that only ever gets longer at its tip. Nodes sit along it at even spacing; each
+// carries a pair of opposite leaves with a dormant bud behind each leaf. Buds wake only when the stem is cut just above them.
+// Nothing here uses chance, and nothing happens while the light is off: no growth and no decay.
+const sim = { branches: [], root: null, time: 0, dirty: true, prune: false,
   held: false,   // the light button is down
   I: 0,          // where the slider sits: 0 at the bottom, 1 at the top
   Is: 0,         // the same, averaged over T.smooth. This is what growth uses.
@@ -340,17 +331,14 @@ const byLight = (a, x) => (x < 0.5 ? a[0] + (a[1] - a[0]) * x * 2 : a[1] + (a[2]
 let G = null; // growing style at the current intensity: applies to whatever is made right now
 let Q = null; // what a stretch of stem grown right now remembers: { k: thickness }
 function setStyle(x) {
-  G = { x, seg: byLight(T.segLen, x), rate: byLight(T.rate, x), branch: byLight(T.branch, x), leafSize: byLight(T.leafSize, x),
-    leafP: byLight(T.leafP, x), flop: byLight(T.flop, x), bloom: byLight(T.bloom, x) };
+  G = { x, seg: byLight(T.segLen, x), rate: byLight(T.rate, x), leafSize: byLight(T.leafSize, x) };
   const k = byLight(T.thick, x);
   if (!Q || Q.k !== k) Q = { k };
 }
-function makeBranch(parent, attachS, origin, dir, order, maxLen) {
-  const b = { parent, attachS, order, maxLen, pts: [origin.clone(), origin.clone()], s: [0, 0], r: [0, 0], q: [Q, Q], dir: dir.clone().normalize(), len: 0,
-    prog: 0, // 0..1+: how much of its allotted length is used up. Length per unit of progress depends on the light mix.
-    nodes: [], children: [], nextNode: 0.05 + 0.05 * sim.rnd(), az: sim.rnd() * 6.283, dead: false, done: false, stalled: false, burn: 0, bare: 0,
-    pruned: parent ? parent.pruned : 0, // how many times this spot has been cut; regrowth inherits it
-    load: 0 };
+// side: a direction square to the branch. Leaf pairs line up with it and with its quarter turn, in alternation.
+function makeBranch(parent, attachS, origin, dir, side) {
+  const b = { parent, attachS, pts: [origin.clone(), origin.clone()], s: [0, 0], r: [0, 0], q: [Q, Q], dir: dir.clone().normalize(), side: side.clone(), len: 0,
+    nodes: [], children: [], nextNode: T.internode * G.seg, dead: false, burn: 0, load: 0 };
   if (parent) parent.children.push(b);
   sim.branches.push(b);
   return b;
@@ -360,83 +348,55 @@ function sideOf(dir, az, out) {
   _u.crossVectors(dir, _c).normalize(); _w.crossVectors(dir, _u);
   return out.copy(_u).multiplyScalar(Math.cos(az)).addScaledVector(_w, Math.sin(az));
 }
-function makeFlower(terminal) {
-  const rnd = sim.rnd;
-  return { g: 0, terminal, size: (terminal ? 0.19 : 0.115) * (0.85 + 0.3 * rnd()), n: 5 + (rnd() < 0.4 ? 1 : 0), seed: rnd(), open: 0.95 + 0.3 * rnd(),
-    col: PETAL, core: PETAL_CORE };
-}
+// A node: two opposite leaves, each pair at a right angle to the pair before it (as on mint or maple).
 function addNode(b) {
-  const rnd = sim.rnd, tip = b.pts[b.pts.length - 1], x = G.x;
-  b.az += 2.4 + (rnd() - 0.5) * 0.5;
-  const nd = { s: b.len, p: b.prog, pos: tip.clone(), dir: b.dir.clone(), side: sideOf(b.dir, b.az, new THREE.Vector3()), r: T.rTip, bud: 0, budT: 0, sprouted: false, leader: false,
-    leaf: rnd() < G.leafP ? { g: 0, bk: LEAF, size: HAB.leafSize * G.leafSize * (0.8 + 0.4 * rnd()) * (b.order === 3 ? 0.85 : 1), burn: 0, seed: rnd(), roll: (rnd() - 0.5) * 0.6, tint: 0.88 + 0.2 * rnd(),
-      col: x < 0.5 ? PALE.clone().lerp(WHITE, x * 2) : WHITE.clone().lerp(RICH, x * 2 - 1) } : null,
-    flower: b.len > 0.2 && rnd() < T.bloomP * G.bloom ? makeFlower(false) : null };
-  if (b.order < 3 && b.len > 0.12 && rnd() < G.branch * T.branchFall ** b.order) nd.bud = 1;
-  b.nodes.push(nd);
-  b.nextNode = b.len + T.internode * G.seg * (0.85 + 0.3 * rnd());
+  const k = b.nodes.length, x = G.x;
+  b.nodes.push({ s: b.len, pos: b.pts[b.pts.length - 1].clone(), dir: b.dir.clone(), r: T.rTip,
+    side: k % 2 ? new THREE.Vector3().crossVectors(b.dir, b.side).normalize() : b.side.clone(),
+    leaf: { g: 0, bk: LEAF, size: LEAF_SIZE * G.leafSize, burn: 0, seed: (k * 0.37) % 1, tint: 1,
+      col: x < 0.5 ? PALE.clone().lerp(WHITE, x * 2) : WHITE.clone().lerp(RICH, x * 2 - 1) },
+    flower: null });
+  b.nextNode = b.len + T.internode * G.seg;
 }
+// Branches curve back up toward the light, every one by the same rule. The main stem is already upright and stays straight.
 function steer(b) {
-  const rnd = sim.rnd, w = HAB.wander * G.flop * (b.order ? 1 : 0.6) * 2, tip = b.pts[b.pts.length - 1];
-  b.dir.x += (rnd() - 0.5) * w; b.dir.y += (rnd() - 0.5) * w + HAB.up[b.order]; b.dir.z += (rnd() - 0.5) * w;
-  // keep out of the soil; drooping shoots may hang over the rim, but not into the table
-  if (tip.y < (Math.hypot(tip.x, tip.z) < POT.soilR + 0.12 ? POT.soilY + 0.12 : 0.12)) b.dir.y += 0.3;
-  b.dir.normalize();
+  b.dir.y += T.lift; b.dir.normalize();
+  b.side.addScaledVector(b.dir, -b.side.dot(b.dir)).normalize();
 }
 function growBranch(b, d) {
-  const perLen = 1 / (b.maxLen * HAB.lenMul[b.order] * G.seg); // longer segments also mean a longer branch
   while (d > 1e-7) {
-    const n = b.pts.length, room = T.step - (b.len - b.s[n - 2]), step = Math.min(d, room);
-    b.pts[n - 1].addScaledVector(b.dir, step); b.len += step; b.s[n - 1] = b.len; b.q[n - 1] = Q; b.prog += step * perLen; d -= step;
-    if (b.len >= b.nextNode) addNode(b);
+    const n = b.pts.length, room = T.step - (b.len - b.s[n - 2]), step = Math.min(d, room, Math.max(1e-6, b.nextNode - b.len)); // stop exactly on the next node
+    b.pts[n - 1].addScaledVector(b.dir, step); b.len += step; b.s[n - 1] = b.len; b.q[n - 1] = Q; d -= step;
+    if (b.len >= b.nextNode - 1e-9) addNode(b);
     if (step >= room - 1e-9) { b.pts.push(b.pts[n - 1].clone()); b.s.push(b.len); b.r.push(0); b.q.push(Q); steer(b); }
   }
 }
-function sprout(b, nd, forced) {
-  nd.bud = 0;
-  if (sim.branches.length >= T.maxBranches) return;
-  const rnd = sim.rnd, ang = forced && nd.leader ? 0.3 + 0.2 * rnd() : HAB.angle[0] + HAB.angle[1] * rnd(), p = Math.min(1, nd.p);
-  _d.copy(nd.dir).multiplyScalar(Math.cos(ang)).addScaledVector(nd.side, Math.sin(ang));
-  let order, maxLen;
-  if (forced) { order = nd.leader ? b.order : Math.min(3, b.order + 1); maxLen = Math.max(0.35, b.maxLen * (1 - p) * (nd.leader ? 0.95 : 0.7)); }
-  else { order = b.order + 1; maxLen = b.maxLen * ((b.order ? 0.55 : 0.75) + 0.3 * rnd()) * (1 - 0.3 * p); } // main limbs nearly as long as the trunk's nominal length
-  makeBranch(b, nd.s, nd.pos, _d, order, maxLen);
-  nd.sprouted = true;
-}
-function bareNode(b, pos, dir, s) {
-  return { s, p: Math.min(1, b.prog), pos, dir, side: sideOf(dir, sim.rnd() * 6.283, new THREE.Vector3()), r: T.rTip, bud: 0, budT: 0, sprouted: false, leader: false, leaf: null, flower: null };
-}
-// The tip is gone (cut or burnt): wake the top buds. The highest one takes over as the new leader.
-function releaseBuds(b) {
-  const free = b.nodes.filter((n) => !n.sprouted && n.s > b.len - 0.6);
-  if (!free.length && !b.children.length) { // bare stump: push a fresh shoot from the cut
-    const n = b.pts.length, dir = new THREE.Vector3().subVectors(b.pts[n - 1], b.pts[Math.max(0, n - 3)]);
-    if (dir.lengthSq() < 1e-8) dir.copy(UP);
-    dir.normalize();
-    const nd = bareNode(b, b.pts[n - 1].clone().addScaledVector(dir, -0.012), dir, Math.max(0, b.len - 0.012));
-    b.nodes.push(nd); free.push(nd);
+// The stem was cut just above this node: its two buds grow out as two mirrored branches, in line with the node's leaves.
+function fork(b, nd) {
+  if (sim.branches.length + 2 > T.maxBranches) return;
+  const across = new THREE.Vector3().crossVectors(nd.dir, nd.side).normalize();
+  for (const sg of [1, -1]) {
+    _d.copy(nd.dir).multiplyScalar(Math.cos(T.spread)).addScaledVector(nd.side, sg * Math.sin(T.spread));
+    makeBranch(b, nd.s, nd.pos, _d, across);
   }
-  free.slice(-2).reverse().forEach((n, k) => { n.bud = 2; n.budT = 0.25 + 0.25 * k; n.leader = k === 0; });
 }
-// A branch that finishes its length may end in a large bloom, more often the stronger the light.
-function crown(b) {
-  if (b.len < 0.2 || sim.rnd() > T.crownP * G.bloom) return;
-  const nd = bareNode(b, b.pts[b.pts.length - 1].clone(), b.dir.clone(), b.len);
-  nd.sprouted = true; nd.flower = makeFlower(true);
-  b.nodes.push(nd);
+// Where a cut at length s along b really lands: on the nearest node below it (on a branch's first node if the cut is below that).
+// null if the branch has no node to cut back to.
+function cutNode(b, s) {
+  let nd = null;
+  for (const n of b.nodes) if (n.s <= s + 1e-6) nd = n;
+  nd = nd || b.nodes[0];
+  return nd && b.len - nd.s > 0.01 ? nd : null;
 }
 
-function newPlant(seed) {
-  sim.seed = seed; sim.rnd = mulberry32(seed);
+function newPlant() {
   sim.branches = []; sim.used = 0; sim.height = 0; sim.glow = 0;
   for (const d of debris) { scene.remove(d.g); d.pm.dispose(); }
   debris.length = 0;
   setStyle(0.5); // the seedling itself is a middle-of-the-road sprout
-  const rnd = sim.rnd;
-  sim.root = makeBranch(null, 0, new THREE.Vector3((rnd() - 0.5) * 0.06, POT.soilY - 0.02, (rnd() - 0.5) * 0.06),
-    new THREE.Vector3((rnd() - 0.5) * 0.3, 1, (rnd() - 0.5) * 0.3), 0, T.trunkLen * (0.9 + 0.2 * rnd()));
+  sim.root = makeBranch(null, 0, new THREE.Vector3(0, POT.soilY - 0.02, 0), UP, new THREE.Vector3(1, 0, 0));
   growBranch(sim.root, 0.17); // a seedling, so the pot is not empty
-  for (const n of sim.root.nodes) { if (n.leaf) n.leaf.g = 0.55; n.flower = null; n.bud = 0; }
+  for (const n of sim.root.nodes) n.leaf.g = 0.55;
   sim.Is = sim.I; setStyle(sim.Is);
   sim.dirty = true;
 }
@@ -454,20 +414,10 @@ function stepLight(dt) {
 function stepGrowth(dt) {
   if (!lit()) return; // released means frozen
   sim.used = Math.min(T.budget, sim.used + dt); // maturity: the same per second at any intensity
-  for (const b of sim.branches.slice()) {
-    if (!b.dead && !b.done) {
-      const pr = b.order ? b.prog : 0; // the trunk has no set length: it grows for as long as there is light
-      if (pr >= 1) { b.done = true; crown(b); }
-      else growBranch(b, T.speed * G.rate * dt * Math.max(0.15, 1 - pr ** 3));
-    }
-    for (const nd of b.nodes) {
-      const lf = nd.leaf, fl = nd.flower;
-      if (lf && lf.g < 1) lf.g = Math.min(1, lf.g + dt * T.leafRate);
-      if (fl && fl.g < 1) fl.g = Math.min(1, fl.g + dt * T.bloomRate);
-      if (nd.bud === 1 && (b.len - nd.s > T.apical || b.dead || b.done)) sprout(b, nd, false);
-      else if (nd.bud === 2) { nd.budT -= dt; if (nd.budT <= 0) sprout(b, nd, true); }
-    }
-  }
+  const tips = sim.branches.filter((b) => !b.dead);
+  const d = T.speed * G.rate * dt / Math.max(1, tips.length); // one growth rate, split evenly between all growing tips
+  for (const b of tips) growBranch(b, d);
+  for (const b of sim.branches) for (const nd of b.nodes) if (nd.leaf.g < 1) nd.leaf.g = Math.min(1, nd.leaf.g + dt * T.leafRate);
   sim.dirty = true;
 }
 
@@ -521,7 +471,11 @@ function findCuts(px, py) {
       }
       x0 = x1; y0 = y1; ok0 = ok;
     }
-    if (best) { best.s = clamp(best.s, b.parent ? 0.02 : 0.04, b.len - 0.015); out.push(best); }
+    const nd = best && cutNode(b, best.s);
+    if (nd) { // show and make the cut where it will really land: on the leaf pair below
+      _v4.set(nd.pos.x, nd.pos.y, nd.pos.z, 1).applyMatrix4(vp);
+      best.s = nd.s; best.x = (_v4.x / _v4.w * 0.5 + 0.5) * W; best.y = (-_v4.y / _v4.w * 0.5 + 0.5) * H; out.push(best);
+    }
   }
   if (!T.cutThrough && out.length > 1) return [out.reduce((a, h) => (h.depth < a.depth ? h : a))];
   // a branch already falling with a cut parent does not need its own cut
@@ -530,24 +484,24 @@ function findCuts(px, py) {
 function flatten(b, out = []) { out.push(b); for (const c of b.children) flatten(c, out); return out; }
 
 function cutBranch(b, s) {
+  const at = cutNode(b, s);
+  if (!at) return 0;
+  s = at.s;
   let i = 0; while (i < b.s.length - 2 && b.s[i + 1] <= s) i++;
   const s0 = b.s[i], s1 = b.s[i + 1], t = s1 > s0 ? (s - s0) / (s1 - s0) : 0;
   const cp = b.pts[i].clone().lerp(b.pts[i + 1], t), cr = Math.max(0.004, b.r[i] + (b.r[i + 1] - b.r[i]) * t);
-  const frag = { parent: null, attachS: 0, order: b.order, maxLen: b.maxLen, dir: b.dir.clone(), len: b.len - s, dead: b.dead,
+  const frag = { parent: null, attachS: 0, dir: b.dir.clone(), len: b.len - s, dead: b.dead,
     burn: b.burn, q: [b.q[i + 1], ...b.q.slice(i + 1)],
     pts: [cp.clone(), ...b.pts.slice(i + 1)], s: [0, ...b.s.slice(i + 1).map((x) => x - s)], r: [cr, ...b.r.slice(i + 1)],
     nodes: b.nodes.filter((n) => n.s > s), children: b.children.filter((c) => c.attachS > s) };
   b.nodes = b.nodes.filter((n) => n.s <= s); b.children = b.children.filter((c) => c.attachS <= s);
   frag.nodes.forEach((n) => { n.s -= s; }); frag.children.forEach((c) => { c.attachS -= s; c.parent = frag; });
   b.pts = b.pts.slice(0, i + 1); b.pts.push(cp); b.s = b.s.slice(0, i + 1); b.s.push(s); b.r = b.r.slice(0, i + 1); b.r.push(cr);
-  b.q = b.q.slice(0, i + 1); b.q.push(frag.q[0]); b.prog *= s / Math.max(b.len, 1e-6);
+  b.q = b.q.slice(0, i + 1); b.q.push(frag.q[0]);
   b.len = s; b.dead = true; b.burn = 0;
   const gone = new Set(flatten(frag));
   sim.branches = sim.branches.filter((x) => !gone.has(x));
-  // A first cut wakes the buds below it. Cutting that regrowth (or the same stub again) nearly always leaves the spot bare.
-  b.pruned++;
-  if (b.pruned >= 2 && Math.random() >= T.regrowAgain) { for (const n of b.nodes) if (!n.sprouted) n.bud = 0; b.spent = true; }
-  else releaseBuds(b);
+  fork(b, at);
   // the cut part falls away
   const list = [...gone], pm = new PlantMesh(list.reduce((a, x) => a + x.pts.length, 0) + 2, list.length + 1, list.reduce((a, x) => a + x.nodes.length, 0) + 1);
   pm.update(list);
@@ -612,7 +566,7 @@ function setPrune(on) {
   controls.touches = { ONE: on ? null : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
   renderer.domElement.style.cursor = on ? 'none' : 'grab';
 }
-function restart() { newPlant(1 + Math.floor(Math.random() * 99999)); setPrune(false); hudT = 0; }
+function restart() { newPlant(); setPrune(false); hudT = 0; }
 btnPrune.onclick = () => setPrune(!sim.prune);
 $('btn-reset').onclick = restart;
 addEventListener('keydown', (e) => {
@@ -638,29 +592,27 @@ renderer.domElement.addEventListener('pointerleave', () => { mouse.over = false;
 const SETTINGS = [
   ['Light and pace'],
   ['budget', 'Light per plant (s)', 20, 180, 1],
-  ['speed', 'Growth speed', 0.01, 0.2, 0.005],
+  ['speed', 'Growth speed (shared by all tips)', 0.01, 0.2, 0.005],
   ['smooth', 'Slider averaging (s)', 0, 1, 0.05],
   ['What intensity does'],
   ['segLen', 'Stem segment length ×', 0.2, 3, 0.05],
   ['rate', 'Growth speed ×', 0.2, 3, 0.05],
-  ['branch', 'Branching chance per node', 0, 1, 0.01],
   ['leafSize', 'Leaf size ×', 0.2, 2.5, 0.05],
-  ['leafP', 'Leaf chance per node', 0, 1, 0.05],
   ['thick', 'Stem thickness ×', 0.3, 2.5, 0.05],
-  ['flop', 'Stem wobble ×', 0, 3, 0.05],
-  ['bloom', 'Blooming ×', 0, 2, 0.05],
   ['Plant'],
   ['internode', 'Segment length (base)', 0.04, 0.3, 0.01],
-  ['apical', 'Side shoot delay (length)', 0, 0.5, 0.01],
-  ['branchFall', 'Branching falloff per order', 0, 1, 0.05],
+  ['spread', 'Fork angle (radians)', 0.2, 1.4, 0.05],
+  ['lift', 'Branches curve up', 0, 0.15, 0.005],
   ['leafRate', 'Leaf opening speed', 0.1, 2, 0.05],
   ['Feedback'],
   ['feel', 'Response time (s)', 0.01, 0.5, 0.01],
   ['tilt', 'Leaf tilt toward light', 0, 1.5, 0.05],
   ['tipGlow', 'Tip brightening', 0, 3, 0.1],
   ['lampBright', 'Lamp brightness', 0.2, 3, 0.1],
+  ['Pruning'],
+  ['tremor', 'Shears wobble (px)', 0, 10, 0.5],
 ];
-const DEFAULTS = JSON.parse(JSON.stringify(T)), STORE = 'loopdemo3.tuning';
+const DEFAULTS = JSON.parse(JSON.stringify(T)), STORE = 'loopdemo3.tuning.v2';
 try {
   const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
   for (const [k] of SETTINGS) if (k in T && k in saved && Array.isArray(saved[k]) === Array.isArray(T[k])) T[k] = saved[k];
@@ -791,16 +743,16 @@ resize();
 restart();
 frame();
 // Handles for tuning from the console: __demo.T.speed = 0.1, and
-// __demo.auto([[40, 0], [35, 1]]) grows a plant on a light schedule ([seconds held, slider position 0..1]).
-window.__demo = { T, sim, camera, controls, LAMP, newPlant, restart, plantHeight, setIntensity, lightDown, lightUp, setPrune, snip, findCuts, cutBranch, tool, mouse, step, render, debris, maturity,
-  auto(plan, seed = 1) {
-    newPlant(seed); sim.held = true;
+// __demo.auto([[40, 0], [35, 1]]) grows an uncut plant on a light schedule ([seconds held, slider position 0..1]).
+window.__demo = { T, sim, fork, cutNode, camera, controls, LAMP, newPlant, restart, plantHeight, setIntensity, lightDown, lightUp, setPrune, snip, findCuts, cutBranch, tool, mouse, step, render, debris, maturity,
+  auto(plan) {
+    newPlant(); sim.held = true;
     for (const [secs, x] of plan) {
       sim.I = x;
       for (let i = 0; i < secs * 30; i++) { sim.time += 1 / 30; stepLight(1 / 30); stepGrowth(1 / 30); }
     }
     sim.held = false; sim.dirty = true; sim.height = plantHeight(); hudT = 0;
-    let leaves = 0, blooms = 0;
-    for (const b of sim.branches) for (const nd of b.nodes) { if (nd.leaf) leaves++; if (nd.flower) blooms++; }
-    return { cm: Math.round(sim.height * 40), leaves, blooms, branches: sim.branches.length, maturity: Math.round(maturity() * 100) };
+    let leaves = 0;
+    for (const b of sim.branches) leaves += b.nodes.length * 2;
+    return { cm: Math.round(sim.height * 40), leaves, branches: sim.branches.length, maturity: Math.round(maturity() * 100) };
   } };
