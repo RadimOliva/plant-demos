@@ -18,7 +18,7 @@ import { shared, mulberry32, bladeGeometry, organMaterial, organMatrix } from '.
 // The ones listed in SETTINGS further down can be changed live from the settings menu (top left).
 const T = {
   // the light
-  budget: 75,         // seconds of held light one plant gets. Maturity is the share of it used, at any intensity.
+  budget: 750,        // seconds of held light one plant gets. Maturity is the share of it used, at any intensity.
   smooth: 0.25,       // the slider is averaged over about this long before growth sees it (s), so thumb jitter does not show
   // what intensity does, as [low, middle, high]; anything in between is a straight blend
   segLen: [1.8, 1, 0.6],     // stem segment length (x)
@@ -591,7 +591,7 @@ renderer.domElement.addEventListener('pointerleave', () => { mouse.over = false;
 // [low, middle, high] list gets one slider for each.
 const SETTINGS = [
   ['Light and pace'],
-  ['budget', 'Light per plant (s)', 20, 180, 1],
+  ['budget', 'Light per plant (s)', 20, 1800, 5],
   ['speed', 'Growth speed (shared by all tips)', 0.01, 0.2, 0.005],
   ['smooth', 'Slider averaging (s)', 0, 1, 0.05],
   ['What intensity does'],
@@ -612,7 +612,7 @@ const SETTINGS = [
   ['Pruning'],
   ['tremor', 'Shears wobble (px)', 0, 10, 0.5],
 ];
-const DEFAULTS = JSON.parse(JSON.stringify(T)), STORE = 'loopdemo3.tuning.v2';
+const DEFAULTS = JSON.parse(JSON.stringify(T)), STORE = 'loopdemo3.tuning.v3';
 try {
   const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
   for (const [k] of SETTINGS) if (k in T && k in saved && Array.isArray(saved[k]) === Array.isArray(T[k])) T[k] = saved[k];
